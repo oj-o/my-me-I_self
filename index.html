@@ -177,7 +177,7 @@ function renderChips(){
 }
 function setActive(i){
   if(i<0||i>=personas.length)return;
-  if(S.active!==i){const a=Math.min(S.active,i),b=Math.max(S.active,i),key=a+'-'+b;links[key]=(links[key]||0)+1;}
+  if(S.active!==i){const a=Math.min(S.active,i),b=Math.max(S.active,i),key=a+'-'+b;links[key]=(links[key]||0)+1;CV.switches.push(performance.now());if(CV.switches.length>40)CV.switches.shift();}
   S.active=i;document.querySelectorAll('#chips .chip').forEach((c,j)=>c.classList.toggle('on',j===i));
   const p=personas[i];emit(p.x,p.y,p.h,p.s,p.l,40,4);
 }
@@ -198,7 +198,7 @@ let noteT=0;function note(t,ms=4500){$('#note').textContent=t;clearTimeout(noteT
 // ---------- 입자 ----------
 function emit(x,y,h,s,l,n,spd){for(let i=0;i<n&&parts.length<3500;i++){const a=Math.random()*6.283,v=spd*(0.3+Math.random());parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:1,h,s,l,sz:1+Math.random()*2.2});}}
 function drawParts(){g.globalCompositeOperation='lighter';
-  for(let i=parts.length-1;i>=0;i--){const q=parts[i];q.x+=q.vx;q.y+=q.vy;q.vx*=0.985;q.vy*=0.985;q.life-=0.011;
+  for(let i=parts.length-1;i>=0;i--){const q=parts[i];q.vy+=A.grav;q.x+=q.vx;q.y+=q.vy;q.vx*=0.985;q.vy*=0.985;q.life-=0.011;
     if(q.life<=0){parts.splice(i,1);continue;}g.fillStyle=`hsla(${q.h},${q.s}%,${q.l}%,${q.life*0.8})`;g.fillRect(q.x,q.y,q.sz,q.sz);}
   g.globalCompositeOperation='source-over';}
 
@@ -340,7 +340,7 @@ function updateDreamTitle(p){
 function addLine(txt,pi=S.active){
   const p=personas[pi];txt=(txt||'').trim();if(!p||!txt)return;
   transcript.push({who:p.name,txt});p.lastLine=txt;if(transcript.length>200)transcript.shift();
-  analyzeLine(p,txt);
+  analyzeLine(p,txt);convLine(pi,txt);
   txt.split(/\s+/).forEach((w,k)=>{const raw=clean(w);if(!raw)return;const core=stripJosa(raw);
     p.words.push({txt:w,core,themes:wordThemes(core,raw),fuse:!STOP.has(core)&&!STOP.has(raw),state:'orbit',
       hold:3.5+Math.random()*2+k*0.15,fade:2,age:0,delay:k*0.14,a:Math.random()*6.283,d:0,sp:(Math.random()<.5?-1:1)*(0.2+Math.random()*0.35),
@@ -375,7 +375,7 @@ ${lines}
 화자 이름: ${personas.map(p=>p.name).join(', ')}
 themes에는 다음 키만 쓰세요: ${TK.join(', ')}
 JSON만 출력하세요:
-{"dreams":[{"name":"화자 이름","themes":{"키":0~1},"mood":-1~1,"title":"꿈의 제목 12자 이내","line":"그 꿈을 그리는 한 줄 28자 이내"}],"fusions":["서로 다른 화자의 말을 섞어 만든 새 낱말이나 짧은 구절 (5개)"]}
+{"conversation":{"type":"${Object.keys(TYPE_INFO).join('|')} 중 하나","atmosphere":"${Object.keys(MOODS).join('|')} 중 하나"},"dreams":[{"name":"화자 이름","themes":{"키":0~1},"mood":-1~1,"title":"꿈의 제목 12자 이내","line":"그 꿈을 그리는 한 줄 28자 이내"}],"fusions":["서로 다른 화자의 말을 섞어 만든 새 낱말이나 짧은 구절 (5개)"]}
 말한 적 없는 화자는 빼세요.`;
   try{
     const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':LLM.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
@@ -383,6 +383,7 @@ JSON만 출력하세요:
     if(!r.ok)throw new Error('HTTP '+r.status);
     const j=await r.json(),txt=(j.content||[]).map(c=>c.text||'').join(''),m=txt.match(/\{[\s\S]*\}/);
     if(!m)throw new Error('응답 형식');const data=JSON.parse(m[0]);
+    if(data.conversation){CV.llmType=data.conversation.type;CV.llmMood=data.conversation.atmosphere;CV.llmUntil=performance.now()+30000;}
     (data.dreams||[]).forEach(d=>{const p=personas.find(q=>q.name===d.name);if(!p)return;
       for(const k in (d.themes||{}))if(THEMES[k])p.themes[k]=(p.themes[k]||0)*0.5+clamp(Number(d.themes[k])||0,0,1)*4;
       if(typeof d.mood==='number')p.mood=clamp(d.mood,-1,1);
@@ -400,6 +401,8 @@ function splice(A,B){const a=[...A],b=[...B];if(a.length===1&&b.length===1)retur
   if(r===A||r===B)r=A+B;return r;}
 function makePoem(a,b){
   const ia=a.themes.length?pick(THEMES[a.themes[0]].img):a.txt,ib=b.themes.length?pick(THEMES[b.themes[0]].img):b.txt;
+  if(isType('논쟁')>0.5)return pick([`${ia} 대 ${ib}`,`${josa(ia,'과','와')} 부딪힌 ${ib}`]);
+  if(isType('위로')>0.5)return pick([`${josa(ib,'을','를')} 감싼 ${ia}`,`${ia} 곁의 ${ib}`]);
   return pick([`${ia}의 ${ib}`,`${ia} 속의 ${ib}`,`${josa(ib,'이','가')} 된 ${ia}`,`${josa(ia,'과','와')} ${ib} 사이`]);}
 function makeFusion(a,b,gen){
   const P=poolPos(),txt=splice(a.txt,b.txt),poem=LLM.queue.length?LLM.queue.shift():makePoem(a,b);
@@ -538,7 +541,7 @@ function lensFilter(p,k){
     '불안':'contrast(1.5) saturate(0.6) hue-rotate(-30deg)','물':'sepia(0.4) hue-rotate(160deg) saturate(1.5)','하늘':'brightness(1.3) contrast(0.85) sepia(0.3) hue-rotate(150deg)',
     '도시':'grayscale(0.7) contrast(1.4)','눈':'contrast(1.2) saturate(1.2)','꿈':'sepia(0.4) hue-rotate(250deg) saturate(1.5) brightness(1.1)'}[k]
     ||`grayscale(1) sepia(0.6) hue-rotate(${Math.round(p.h-35)}deg) saturate(${p.s?1.4:0}) brightness(0.95)`;
-  return base+` brightness(${(1+p.mood*0.12).toFixed(2)})`;
+  return base+` brightness(${(1+p.mood*0.12).toFixed(2)})`+(isType('회상')>0.3?' sepia(0.6)':'')+(CV.mood==='긴장'?' contrast(1.25)':'')+(CV.mood==='무거움'?' brightness(0.8)':'');
 }
 function renderLens(p,t){
   const ci=p.cam%Math.max(1,cams.length),src=camSource(ci);if(!src)return;
@@ -563,6 +566,7 @@ function renderLens(p,t){
   if(k==='눈'){L.fillStyle='rgba(0,0,0,0.85)';L.beginPath();L.rect(0,0,LW,LH);L.ellipse(LW/2,LH/2,LW*0.48,LH*0.44,0,0,6.283,true);L.fill('evenodd');}
   const warm=has('집')||has('사랑'),vg2=L.createRadialGradient(LW/2,LH/2,LH*0.3,LW/2,LH/2,LH*0.8);
   vg2.addColorStop(0,'rgba(0,0,0,0)');vg2.addColorStop(1,warm?'rgba(60,25,5,0.55)':has('밤')?'rgba(0,0,10,0.75)':'rgba(0,0,0,0.4)');L.fillStyle=vg2;L.fillRect(0,0,LW,LH);
+  if(A.sat>5){L.globalCompositeOperation='overlay';L.fillStyle=`hsla(${A.hue},${A.sat}%,50%,0.18)`;L.fillRect(0,0,LW,LH);L.globalCompositeOperation='source-over';}
   L.restore();
 }
 function lensName(p){const top=topThemes(p,2);return top.length?top.map(e=>LENS[e[0]]).join(' + '):'아직 없음 (말하면 생깁니다)';}
@@ -575,7 +579,7 @@ function panel(p,x,y,w,h,big,act){
   g.strokeStyle=`hsla(${p.h},${p.s}%,${p.l}%,${act?0.95:0.5})`;g.lineWidth=act?2:1;g.strokeRect(x+0.5,y+0.5,w-1,h-1);
   g.textAlign='left';g.textBaseline='top';
   if(big){g.fillStyle='rgba(0,0,0,0.55)';g.fillRect(x,y,w,30);g.font=`14px ${FONT}`;g.fillStyle=`hsla(${p.h},${Math.max(p.s,20)}%,${Math.min(90,p.l+15)}%,1)`;
-    g.fillText(`● REC  감독 ${p.name}  「${p.dreamTitle||'무제'}」`,x+12,y+8);g.textAlign='right';g.font=`12px ${FONT}`;g.fillStyle='rgba(232,230,225,0.7)';g.fillText('렌즈 · '+lensName(p),x+w-12,y+9);
+    g.fillText(`● REC  감독 ${p.name}  「${p.dreamTitle||'무제'}」  · ${CV.mood}의 ${CV.type}`,x+12,y+8);g.textAlign='right';g.font=`12px ${FONT}`;g.fillStyle='rgba(232,230,225,0.7)';g.fillText('렌즈 · '+lensName(p),x+w-12,y+9);
     if(p.lastLine){g.textAlign='center';g.textBaseline='bottom';g.font=`18px ${FONT}`;const tw=g.measureText(p.lastLine).width;g.fillStyle='rgba(0,0,0,0.5)';g.fillRect(x+w/2-tw/2-10,y+h-46,tw+20,30);g.fillStyle='#f2efe8';g.fillText(p.lastLine,x+w/2,y+h-22);}
     if(p.dreamLine){g.textAlign='left';g.textBaseline='top';g.font=`12px ${FONT}`;g.fillStyle='rgba(232,230,225,0.6)';g.fillText(p.dreamLine,x+12,y+38);}}
   else{g.fillStyle='rgba(0,0,0,0.55)';g.fillRect(x,y+h-20,w,20);g.font=`11px ${FONT}`;g.fillStyle=`hsla(${p.h},${Math.max(p.s,20)}%,${Math.min(90,p.l+15)}%,0.95)`;
@@ -631,7 +635,7 @@ function classifyAudio(t){
 }
 function reactAudio(cats){
   const has=n=>cats.some(c=>c.name.includes(n)&&c.score>0.25),p=personas[S.active],add=(k,v)=>{if(p)p.themes[k]=(p.themes[k]||0)+v;};
-  if(has('Laugh')||has('Giggle')||has('Chuckle')){personas.forEach(q=>emit(q.x,q.y,25,90,72,12,3));add('사랑',0.4);}
+  if(has('Laugh')||has('Giggle')||has('Chuckle')){CV.laugh=1;CV.scores['농담']=(CV.scores['농담']||0)+0.8;personas.forEach(q=>emit(q.x,q.y,25,90,72,12,3));add('사랑',0.4);}
   if(has('Applause')||has('Clapping')){fusions.forEach(f=>{f.life=Math.min(f.max,f.life+10);emit(f.x,f.y,f.ca[0],f.ca[1],f.ca[2],10,2.5);});lastFuse=0;}
   if(has('Music')||has('Singing'))S.pulse=1;
   S.silenceT=has('Silence')?1:0;
@@ -720,7 +724,7 @@ function drawSenseMode(t){
     const tip=hd.lm[8],th=hd.lm[4],pin=Math.hypot(tip.x-th.x,tip.y-th.y)<0.045;g.fillStyle=pin?'#fff':`hsla(${p.h},${p.s}%,85%,0.9)`;g.beginPath();g.arc(X(tip.x),Y(tip.y),pin?9:5,0,6.283);g.fill();});
   SENSE.poses.forEach(lm=>{const p=ownerAt(1-lm[0].x)||personas[0];g.strokeStyle=`hsla(${p.h},${p.s}%,${p.l}%,0.75)`;g.lineWidth=3;g.beginPath();
     (SENSE.PC||[]).forEach(c=>{const a=lm[c.start],b=lm[c.end];if(!a||!b||(a.visibility||1)<0.4||(b.visibility||1)<0.4)return;g.moveTo(X(a.x),Y(a.y));g.lineTo(X(b.x),Y(b.y));});g.stroke();});
-  g.globalCompositeOperation='source-over';g.font=`12px ${FONT}`;g.textAlign='left';g.textBaseline='top';g.fillStyle='rgba(232,230,225,0.5)';
+  g.globalCompositeOperation='source-over';drawMoodMap(ox+w-150,oy+12,138);g.font=`12px ${FONT}`;g.textAlign='left';g.textBaseline='top';g.fillStyle='rgba(232,230,225,0.5)';
   g.fillText(`보는 감각 · 얼굴 ${SENSE.faces.length} · 손 ${SENSE.hands.length} · 몸 ${SENSE.poses.length}`+(S.demo?' (데모: 시각 모델은 카메라로 시작할 때 켜집니다)':''),ox,oy+h+8);
   // 오른쪽: 감각 계기판
   const x0=W*0.6+14,bw=Math.min(240,W*0.4-150);let y=44;
@@ -741,6 +745,87 @@ function drawSenseMode(t){
   g.restore();
 }
 
+// ---------- 대화의 종류와 분위기 ----------
+// 종류: 말(어미·표현) + 말차례(누가 얼마나 이어 말하나) + 소리(웃음) 로 점수를 쌓고 서서히 잊는다
+// 분위기: 각성(음량·말속도·음높이 흔들림·움직임·말차례 빈도·웃음·고요) × 정서(표정·말의 정서·웃음·논쟁)
+const CONV_RE={
+  '질문':/(\?|까\??$|니\??$|나요|어때|뭐야|뭔데|왜|어떻게|언제|누가|어디|있어\?|했어\?)/,
+  '논쟁':/(아니야|아니라|아니거든|근데|그게 아니|틀렸|말도 안|왜냐하면|반대|싫다고|그러니까|무슨 소리)/,
+  '고백':/(사실은|사실|고백|좋아해|사랑해|미안해|미안|말 못|비밀|처음 말|숨겼)/,
+  '회상':/(었어|었다|았어|았다|였어|였지|었지|았지|그때|어릴|어렸|예전|옛날|기억나|했었|던 )/,
+  '농담':/(ㅋ|ㅎㅎ|하하|웃기|웃겨|농담|장난|개웃|레전드|드립)/,
+  '위로':/(괜찮아|힘내|그랬구나|고생했|수고|토닥|다행|걱정 마|걱정마|잘했어|이해해)/};
+const TYPE_W={'회상':0.55,'논쟁':1.4,'고백':1.4,'위로':1.2,'농담':1.2};
+const TYPE_INFO={'대화':'주고받는 중','질문':'묻고 답하기','논쟁':'부딪힘','고백':'털어놓기','회상':'지난 일을 꺼냄','농담':'웃음','위로':'곁에 있어 줌','독백':'혼자 말하기','수다':'빠른 주고받음'};
+const MOODS={
+  '들뜸':{hue:42,sat:70,fade:0.4,spd:1.5,jit:0.3,grav:-0.03,spread:1},'고조':{hue:20,sat:55,fade:0.42,spd:1.35,jit:0.5,grav:-0.01,spread:0.95},
+  '긴장':{hue:355,sat:60,fade:0.48,spd:1.3,jit:1.3,grav:0,spread:0.88},'밝음':{hue:55,sat:45,fade:0.33,spd:1.1,jit:0,grav:-0.015,spread:1},
+  '차분':{hue:210,sat:12,fade:0.33,spd:1,jit:0,grav:0,spread:1},'불편':{hue:290,sat:30,fade:0.36,spd:0.9,jit:0.5,grav:0.01,spread:1.08},
+  '따뜻함':{hue:30,sat:50,fade:0.17,spd:0.7,jit:0,grav:-0.01,spread:0.92},'무거움':{hue:225,sat:40,fade:0.24,spd:0.5,jit:0,grav:0.045,spread:1},
+  '어색함':{hue:0,sat:0,fade:0.3,spd:0.6,jit:0,grav:0,spread:1.28}};
+const CV={type:'대화',tw:0,scores:{},arousal:0.3,valence:0,mood:'차분',turns:[],switches:[],lastLineT:0,trail:[],laugh:0,llmUntil:0,llmType:null,llmMood:null,tick:0};
+const A={...MOODS['차분']};
+function convLine(pi,txt){
+  const now=performance.now(),words=txt.split(/\s+/),sc=CV.scores,add=(k,v)=>sc[k]=(sc[k]||0)+v;
+  for(const k in CONV_RE){let n=0;if(CONV_RE[k].test(txt))n++;words.forEach(w=>{if(CONV_RE[k].test(w))n+=0.5;});if(n)add(k,Math.min(2,n)*(TYPE_W[k]||1));}
+  const prev=CV.turns.length?CV.turns[CV.turns.length-1]:null;
+  if(sc['질문']&&prev&&prev.who!==pi)CV.addressee=prev.who;
+  CV.turns.push({who:pi,t:now,len:txt.length});if(CV.turns.length>40)CV.turns.shift();CV.lastLineT=now;
+}
+function convTick(t,dt){
+  const now=performance.now(),sc=CV.scores;
+  if(t-CV.tick>1000){CV.tick=t;
+    for(const k in sc)sc[k]*=0.92;
+    const rec=CV.turns.filter(x=>now-x.t<40000);let sw=0;for(let i=1;i<rec.length;i++)if(rec[i].who!==rec[i-1].who)sw++;
+    sw+=CV.switches.filter(x=>now-x<40000).length*0.5;
+    if(rec.length>=3&&sw<1)sc['독백']=(sc['독백']||0)+0.5;
+    if(sw>=5)sc['수다']=(sc['수다']||0)+0.35;
+    let best='대화',bv=1.0;for(const k in sc)if(sc[k]>bv){bv=sc[k];best=k;}
+    if(CV.llmType&&now<CV.llmUntil&&TYPE_INFO[CV.llmType])best=CV.llmType;
+    if(best!==CV.type){CV.type=best;CV.tw=0;}
+    CV.trail.push([CV.valence,CV.arousal]);if(CV.trail.length>40)CV.trail.shift();
+  }
+  CV.tw=Math.min(1,CV.tw+dt*0.5);CV.laugh*=Math.pow(0.4,dt);
+  // 각성과 정서
+  const ph=SENSE.pitchHist.filter(v=>v>60).slice(-90);let pv=0;if(ph.length>10){const m=ph.reduce((a,b)=>a+b,0)/ph.length;pv=Math.sqrt(ph.reduce((a,b)=>a+(b-m)*(b-m),0)/ph.length)/80;}
+  const turnRate=CV.turns.filter(x=>now-x.t<30000).length/6,quiet=Math.min(1,(now-CV.lastLineT)/12000)*(S.voice?0:1);
+  const ar=clamp(0.4*Math.min(1,S.level*8)+0.15*Math.min(1,S.sps/6)+0.15*Math.min(1,pv)+0.12*Math.min(1,S.motion*4)+0.12*Math.min(1,turnRate)+0.25*CV.laugh-0.25*S.silence-0.15*quiet,0,1);
+  const act=personas[S.active],avgMood=personas.reduce((a,p)=>a+p.mood,0)/Math.max(1,personas.length);
+  const share=k=>(sc[k]||0)/(1+Object.values(sc).reduce((a,b)=>a+b,0));
+  const va=clamp(0.4*avgMood+0.3*(act?act.mood:0)+0.5*SENSE.expr.smile-0.5*SENSE.expr.frown+0.4*CV.laugh-0.6*share('논쟁')+0.3*share('위로')+0.2*share('고백')+0.2*share('농담'),-1,1);
+  CV.arousal+=(ar-CV.arousal)*0.02;CV.valence+=(va-CV.valence)*0.02;
+  const a=CV.arousal,v=CV.valence;let m;
+  if(quiet>0.7&&a<0.25&&v<0.25)m='어색함';
+  else if(a>0.55)m=v>0.1?'들뜸':v<-0.1?'긴장':'고조';
+  else if(a<0.3)m=v>0.1?'따뜻함':v<-0.1?'무거움':'차분';
+  else m=v>0.2?'밝음':v<-0.2?'불편':'차분';
+  if(CV.llmMood&&now<CV.llmUntil&&MOODS[CV.llmMood])m=CV.llmMood;
+  CV.mood=m;const T=MOODS[m];for(const k in T)A[k]+=(k==='hue'?((((T.hue-A.hue+540)%360)-180)):(T[k]-A[k]))*0.012;A.hue=(A.hue+360)%360;
+}
+const isType=k=>CV.type===k?CV.tw:0;
+function convOverlay(t){
+  const a=selfArea(),p=personas[S.active];
+  if(isType('회상')){g.save();g.globalCompositeOperation='color';g.fillStyle=`hsla(35,45%,50%,${0.45*isType('회상')})`;g.fillRect(a.x,a.y,a.w,a.h);g.restore();}
+  if((isType('고백')||isType('독백'))&&p){const k=Math.max(isType('고백'),isType('독백')*0.5),R=personaR(p);g.save();g.globalCompositeOperation='lighter';
+    const gr=g.createLinearGradient(p.x,a.y,p.x,p.y+R*2);gr.addColorStop(0,`rgba(255,245,225,${0.12*k})`);gr.addColorStop(1,'rgba(255,245,225,0)');g.fillStyle=gr;
+    g.beginPath();g.moveTo(p.x-R*0.4,a.y);g.lineTo(p.x+R*0.4,a.y);g.lineTo(p.x+R*2.4,p.y+R*1.6);g.lineTo(p.x-R*2.4,p.y+R*1.6);g.closePath();g.fill();g.restore();}
+  if(isType('질문')&&p){g.save();g.font=`${18+Math.sin(t*0.004)*3}px ${FONT}`;g.textAlign='center';g.textBaseline='middle';const R=personaR(p);
+    for(let i=0;i<3;i++){const an=t*0.0012+i*2.09;g.fillStyle=`hsla(${p.h},${p.s}%,85%,${0.5*isType('질문')})`;g.fillText('?',p.x+Math.cos(an)*R*1.9,p.y+Math.sin(an)*R*1.5);}g.restore();}
+  if(!document.body.classList.contains('hideui')&&S.mode!=='director'&&S.mode!=='sense'){g.save();g.font=`12.5px ${FONT}`;g.textAlign='center';g.textBaseline='top';const cx=S.mode==='all'?W*0.33:W/2;
+    g.fillStyle=`hsla(${A.hue},${Math.max(20,A.sat)}%,72%,0.85)`;g.fillText(`분위기 · ${CV.mood}`,cx-70,16);g.fillStyle='rgba(232,230,225,0.6)';g.fillText(`대화 · ${CV.type} (${TYPE_INFO[CV.type]})`,cx+70,16);g.restore();}
+}
+function drawMoodMap(x,y,s){ // 각성(세로) × 정서(가로)
+  g.save();g.fillStyle='rgba(0,0,0,0.55)';g.fillRect(x,y,s,s);g.strokeStyle='rgba(255,255,255,0.15)';g.strokeRect(x+0.5,y+0.5,s-1,s-1);
+  g.beginPath();g.moveTo(x+s/2,y);g.lineTo(x+s/2,y+s);g.moveTo(x,y+s/2);g.lineTo(x+s,y+s/2);g.stroke();
+  g.font=`10px ${FONT}`;g.fillStyle='rgba(232,230,225,0.45)';g.textAlign='center';g.textBaseline='top';g.fillText('들뜸·긴장',x+s/2,y+3);g.textBaseline='bottom';g.fillText('차분·무거움',x+s/2,y+s-3);
+  const P=(v,a)=>[x+(v+1)/2*s,y+(1-a)*s];g.strokeStyle=`hsla(${A.hue},60%,70%,0.5)`;g.beginPath();CV.trail.forEach(([v,a],i)=>{const [px,py]=P(v,a);i?g.lineTo(px,py):g.moveTo(px,py);});g.stroke();
+  const [px,py]=P(CV.valence,CV.arousal);g.fillStyle=`hsla(${A.hue},70%,70%,1)`;g.beginPath();g.arc(px,py,5,0,6.283);g.fill();
+  g.font=`12px ${FONT}`;g.textAlign='left';g.textBaseline='top';g.fillStyle='rgba(232,230,225,0.85)';g.fillText(`분위기 ${CV.mood} · 대화 ${CV.type}`,x,y+s+6);
+  const top=Object.entries(CV.scores).filter(e=>e[1]>0.2).sort((a,b)=>b[1]-a[1]).slice(0,3);
+  g.font=`10.5px ${FONT}`;g.fillStyle='rgba(232,230,225,0.5)';g.fillText(top.map(([k,v])=>`${k} ${v.toFixed(1)}`).join(' · '),x,y+s+24);
+  g.restore();
+}
+
 // ---------- 갱신 ----------
 let titleTick=0;
 function updatePersonas(dt,t){
@@ -750,10 +835,16 @@ function updatePersonas(dt,t){
     p.energy+=((act?Math.min(1,S.level*8):0)-p.energy)*(act?0.25:0.03);
     p.rate+=((act?S.sps:p.rate*0.995)-p.rate)*(act?0.06:0.01);
     if(act&&S.voice)p.spoken+=dt;
-    p.rot+=dt*(0.1+p.rate*0.6+G.vel*6);p.phase+=dt*(0.5+p.rate*1.2+G.amt*2);
+    p.rot+=dt*(0.1+p.rate*0.6+G.vel*6)*A.spd;p.phase+=dt*(0.5+p.rate*1.2+G.amt*2)*A.spd;
     p.mood*=Math.pow(0.995,dt);for(const k in p.themes)p.themes[k]*=Math.pow(0.996,dt);
-    const pull=act?0.3*Math.min(1,p.energy*2+0.3):0,wob=1+p.rate*0.5;
-    const tx=p.hx+(P.x-p.hx)*pull+Math.sin(t*0.0003+p.seed)*26*wob,ty=p.hy+(P.y-p.hy)*pull+Math.cos(t*0.00037+p.seed*1.3)*20*wob-(act&&SENSE.pitch>60?(pitchN()-0.5)*90:0);
+    const solo=Math.max(isType('고백'),isType('독백')),addr=CV.addressee===i&&isType('질문');
+    let spread=A.spread*(act?1:1+0.3*solo)*(isType('논쟁')&&!act&&CV.addressee!==i?1.15:1),hx=P.x+(p.hx-P.x)*spread,hy=P.y+(p.hy-P.y)*spread;
+    if(isType('수다')){const an=t*0.00015*isType('수다'),dx0=hx-P.x,dy0=hy-P.y;hx=P.x+dx0*Math.cos(an)-dy0*Math.sin(an)*(a.h/a.w);hy=P.y+dx0*Math.sin(an)*(a.h/a.w)+dy0*Math.cos(an);}
+    if(isType('논쟁')&&(act||CV.addressee===i)){hx=P.x+(act?-1:1)*a.w*0.26;hy=P.y;}
+    if(isType('위로')&&!act&&!p.audience){const q=personas[S.active];if(q){hx+=(q.x-hx)*0.35*isType('위로');hy+=(q.y-hy)*0.35*isType('위로');}}
+    const pull=act?Math.max(0.3*Math.min(1,p.energy*2+0.3),0.85*solo):addr?0.2:0,wob=(1+p.rate*0.5)*A.spd;
+    if(A.jit>0.05){p.vx+=(Math.random()-.5)*A.jit*0.8;p.vy+=(Math.random()-.5)*A.jit*0.8;}
+    const tx=hx+(P.x-hx)*pull+Math.sin(t*0.0003+p.seed)*26*wob,ty=hy+(P.y-hy)*pull+(isType('농담')?-Math.abs(Math.sin(t*0.006+p.seed))*30*isType('농담'):0)+Math.cos(t*0.00037+p.seed*1.3)*20*wob-(act&&SENSE.pitch>60?(pitchN()-0.5)*90:0);
     p.vx+=p.lean*0.6;if(p.armsUp>0.4&&Math.random()<0.3)emit(p.x,p.y-personaR(p),p.h,p.s,p.l,2,2);
     p.vx+=(tx-p.x)*0.004+G.dx*a.w*0.05;p.vy+=(ty-p.y)*0.004+G.dy*a.h*0.05;
     if(act&&S.voice){p.vx+=(Math.random()-.5)*p.rate*0.5;p.vy+=(Math.random()-.5)*p.rate*0.5;if(Math.random()<p.energy)emit(p.x,p.y,p.h,p.s,p.l,1+Math.round(p.energy*3),1.5+p.rate*0.4);}
@@ -767,7 +858,9 @@ function updateWords(dt){
   personas.forEach((p,idx)=>{const R=personaR(p);
     for(const w of p.words){if(w.delay>0){w.delay-=dt;w.x=p.x;w.y=p.y;continue;}w.age+=dt;
       if(w.state==='orbit'){w.a+=dt*w.sp*(0.5+p.rate*0.2);w.d+=dt*(7+p.rate*3);const rr=R*1.3+22+w.d;w.x=p.x+Math.cos(w.a)*rr;w.y=p.y+Math.sin(w.a)*rr*0.8;
-        if(w.age>w.hold)w.state=w.fuse?'fly':'fade';}
+        if(w.age>w.hold*(1+isType('독백')))w.state=w.fuse?'fly':'fade';
+        if(isType('회상'))w.d+=dt*4;if(w.state==='fly'&&isType('질문')&&CV.addressee!=null&&CV.addressee!==idx&&personas[CV.addressee])w.via=CV.addressee;}
+      else if(w.state==='fly'&&w.via!=null){const q=personas[w.via];if(!q){w.via=null;continue;}w.x+=(q.x-w.x)*0.05;w.y+=(q.y-w.y)*0.05;if(Math.hypot(q.x-w.x,q.y-w.y)<personaR(q)*1.2){w.via=null;emit(w.x,w.y,q.h,q.s,q.l,6,2);}}
       else if(w.state==='fly'){w.x+=(P.x-w.x)*0.045;w.y+=(P.y-w.y)*0.045;
         if(Math.hypot(P.x-w.x,P.y-w.y)<P.r*0.5){pool.push({txt:w.core,owner:idx,h:p.h,s:p.s,l:p.l,a:Math.atan2(w.y-P.y,w.x-P.x),r:P.r*0.5,themes:w.themes,born:now});w.dead=true;}}
       else{w.fade-=dt;if(w.fade<=0)w.dead=true;}}
@@ -777,11 +870,15 @@ function updateWords(dt){
 
 // ---------- 그리기 ----------
 function drawLinks(){
-  g.globalCompositeOperation='lighter';
+  const A_=A;g.globalCompositeOperation='lighter';
   for(const key in links){const [i,j]=key.split('-').map(Number),A=personas[i],B=personas[j];if(!A||!B)continue;
     const st=links[key],mx=(A.x+B.x)/2,my=(A.y+B.y)/2,dx=B.x-A.x,dy=B.y-A.y;
     g.strokeStyle=`hsla(${mixHue(A.h,B.h,.5)},40%,75%,${Math.min(0.3,0.05+st*0.02)})`;g.lineWidth=Math.min(5,0.6+st*0.3);
-    g.beginPath();g.moveTo(A.x,A.y);g.quadraticCurveTo(mx-dy*0.2,my+dx*0.2,B.x,B.y);g.stroke();}
+    const ten=clamp(1-A_.jit*0.6,0,1),vib=Math.sin(performance.now()*0.05)*A_.jit*4;
+    if(isType('논쟁')>0.3&&(i===S.active||j===S.active)){g.strokeStyle=`hsla(355,70%,70%,${0.4*isType('논쟁')})`;g.lineWidth=1.5;g.beginPath();g.moveTo(A.x,A.y);
+      for(let s2=1;s2<12;s2++){const f=s2/12,n=(s2%2?1:-1)*(8+Math.random()*10);g.lineTo(A.x+dx*f-dy/Math.hypot(dx,dy)*n,A.y+dy*f+dx/Math.hypot(dx,dy)*n);}g.lineTo(B.x,B.y);g.stroke();continue;}
+    if(isType('위로')){g.lineWidth=Math.min(9,2+st*0.5);g.strokeStyle=`hsla(30,60%,70%,${Math.min(0.35,0.08+st*0.03)})`;}
+    g.beginPath();g.moveTo(A.x,A.y);g.quadraticCurveTo(mx-dy*0.2*ten+vib,my+dx*0.2*ten+vib,B.x,B.y);g.stroke();}
   // 꿈의 공명: 같은 주제를 품은 두 사람 사이의 점선
   g.setLineDash([2,7]);
   for(let i=0;i<personas.length;i++)for(let j=i+1;j<personas.length;j++){const A=personas[i],B=personas[j];let sh=0,bk=null,bv=0;
@@ -794,7 +891,8 @@ function drawForm(p,act){
   const col=(a,dl=0)=>`hsla(${p.h},${p.s}%,${Math.min(96,p.l+dl)}%,${a})`;
   const rings=1+Math.min(9,Math.floor(p.spoken/6)),k2=clamp(G.spread*2.5,0,1);
   const sx=clamp(1+(0.5-G.vert)*k2,0.65,1.5),sy=clamp(1+(G.vert-0.5)*k2,0.65,1.5),spike=Math.min(0.3,G.jerk*0.35);
-  g.save();g.translate(p.x,p.y);g.rotate(clamp(p.yaw,-1,1)*0.5);g.scale(sx,sy);g.globalCompositeOperation='lighter';
+  const jk=isType('농담')*0.12*Math.sin(performance.now()*0.012+p.seed),dim=act?1:1-0.6*Math.max(isType('고백'),isType('독백'));
+  g.save();g.globalAlpha=dim;g.translate(p.x,p.y);g.rotate(clamp(p.yaw,-1,1)*0.5);g.scale(sx*(1+jk),sy*(1-jk));g.globalCompositeOperation='lighter';
   for(let k=rings;k>=0;k--){const rr=R*(1+k*0.22),dir=(k%2?1:-1)*0.3;g.beginPath();
     for(let j=0;j<=72;j++){const th=j/72*Math.PI*2;
       const n=Math.sin(th*3+p.phase+k)*amp+Math.sin(th*5-p.phase*1.3+p.seed)*amp*0.6+Math.sin(th*8+p.phase*2.1)*amp*0.35*p.energy+Math.sin(th*13+p.phase*3)*spike;
@@ -844,7 +942,8 @@ function drawDreamMode(t){
 }
 function frameStart(){
   if(S.feedback){fg.setTransform(1,0,0,1,0,0);fg.clearRect(0,0,fbCv.width,fbCv.height);fg.drawImage(cv,0,0);}
-  g.globalCompositeOperation='source-over';g.fillStyle=`rgba(7,7,10,${(S.feedback?0.3:0.33)*(0.75+S.light*0.5)})`;g.fillRect(0,0,W,H);
+  g.globalCompositeOperation='source-over';g.fillStyle=`hsla(${A.hue.toFixed(0)},${(A.sat*0.35).toFixed(0)}%,4%,${((S.feedback?0.3:A.fade)*(0.75+S.light*0.5)).toFixed(3)})`;g.fillRect(0,0,W,H);
+  if(A.sat>5){const vg3=g.createRadialGradient(W/2,H/2,Math.min(W,H)*0.35,W/2,H/2,Math.max(W,H)*0.75);vg3.addColorStop(0,'rgba(0,0,0,0)');vg3.addColorStop(1,`hsla(${A.hue.toFixed(0)},${A.sat.toFixed(0)}%,30%,${(0.05+A.sat/900).toFixed(3)})`);g.fillStyle=vg3;g.fillRect(0,0,W,H);}
   if(S.feedback){g.save();g.globalAlpha=0.55;g.translate(W/2,H/2);g.rotate(0.008+S.motion*0.03);const sc=0.965-S.level*0.2;g.scale(sc,sc);g.translate(-W/2,-H/2);g.drawImage(fbCv,0,0,W,H);g.restore();}
 }
 function render(t){
@@ -857,13 +956,14 @@ function render(t){
   else if(S.mode==='move')drawMovePanel(full,false);
   else{drawOther(t,full,1);const p=personas[S.active];if(p){g.font='13px '+FONT;g.textAlign='left';g.textBaseline='top';g.fillStyle='rgba(232,230,225,0.6)';
     g.fillText(OTHER_NAMES[S.other]+' · '+p.name+(S.other!==1?' · 지연 '+S.delay+'초':''),18,40);}}
+  if(S.mode==='all'||S.mode==='self'||S.mode==='dream')convOverlay(t);
 }
 let fcount=0;
 function updateMeter(){if(++fcount%6)return;const p=personas[S.active];if(!p)return;
-  $('#meter').textContent=`${p.name}${p.dreamTitle?' · '+p.dreamTitle:''} · 음량 ${Math.round(Math.min(1,S.level*8)*100)} · ${S.sps.toFixed(1)}음절/초 · 몸짓 ${Math.round(p.g.amt*100)}% · 새 말 ${fusions.length}${LLM.key?' · Claude':''}${S.demo?' · 데모':''}`;}
+  $('#meter').textContent=`${p.name}${p.dreamTitle?' · '+p.dreamTitle:''} · 음량 ${Math.round(Math.min(1,S.level*8)*100)} · ${S.sps.toFixed(1)}음절/초 · 몸짓 ${Math.round(p.g.amt*100)}% · ${CV.mood}·${CV.type} · 새 말 ${fusions.length}${LLM.key?' · Claude':''}${S.demo?' · 데모':''}`;}
 
 // ---------- 데모 ----------
-const DEMO_LINES=['어릴 때 바다에서 길을 잃은 꿈을 꿨어','밤마다 별을 세다가 잠들었지','엄마가 부르는 소리에 창문을 열었어','지하철 유리창에 비친 내 얼굴을 봤어','숲속 나무 사이로 새가 날아갔다','혼자 있는 방이 무서웠던 기억','카메라가 나를 찍을 때 나는 웃는다','언젠가 하늘을 나는 사람이 되고 싶어','따뜻한 손을 잡고 걸었던 길','거울 속의 나는 늘 반대로 서 있다','비가 오면 오래된 사진을 꺼내 본다','도시의 골목에서 친구를 기다렸어'];
+const DEMO_LINES=['어릴 때 바다에서 길을 잃은 꿈을 꿨어','밤마다 별을 세다가 잠들었지','엄마가 부르는 소리에 창문을 열었어','지하철 유리창에 비친 내 얼굴을 봤어','숲속 나무 사이로 새가 날아갔다','혼자 있는 방이 무서웠던 기억','카메라가 나를 찍을 때 나는 웃는다','언젠가 하늘을 나는 사람이 되고 싶어','따뜻한 손을 잡고 걸었던 길','거울 속의 나는 늘 반대로 서 있다','비가 오면 오래된 사진을 꺼내 본다','도시의 골목에서 친구를 기다렸어','너는 그때 뭘 찍고 싶었어?','아니 그게 아니라 내 말은 달라','ㅋㅋ 그거 진짜 웃기다','괜찮아 그럴 수 있어 그랬구나','사실은 한 번도 말 못 했는데 미안해','어릴 때 우리 집 앞에 강이 있었지','왜 카메라를 나한테 돌렸어?','말도 안 돼 그건 틀렸어'];
 let demoSwitch=0,demoLine=0;
 function demoTick(t){
   if(t-demoSwitch>6500){demoSwitch=t;const n=personas.length;let nx=Math.random()<0.15?n-1:Math.floor(Math.random()*perfCount());if(nx===S.active)nx=(nx+1)%n;setActive(nx);}
@@ -874,7 +974,7 @@ let last=0;
 function loop(t){const dt=Math.min(0.05,(t-(last||t))/1000);last=t;
   if(S.demo){demoTick(t);drawDemoScene(t);}
   if(S.mode==='director'){snapCams(t);personas.forEach(p=>renderLens(p,t));}
-  readAudio(t);readVideo(t);senseTick(t);updateMotionLayer(t);updatePersonas(dt,t);updateWords(dt);fuseTick(t);updateFusions(dt,t);llmTick(t);
+  readAudio(t);readVideo(t);senseTick(t);convTick(t,dt);updateMotionLayer(t);updatePersonas(dt,t);updateWords(dt);fuseTick(t);updateFusions(dt,t);llmTick(t);
   render(t);drawRipples();updateMeter();requestAnimationFrame(loop);}
 
 // ---------- 입력 상자 ----------
