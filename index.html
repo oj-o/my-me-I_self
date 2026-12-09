@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>'나', '나' 찍기</title>
+<style>
+/*
+  '나', '나' 찍기 — 퍼포먼스용 인터랙티브 미디어아트 v2
+  ① 자아: 화자별 형상 (말의 크기·속도 + 각자의 몸짓)
+  ② 꿈: 대화 맥락(주제·정서)을 읽어 사람마다 꿈의 풍경을 그림 (어휘 분석, 선택적으로 Claude API)
+  ③ 융합: 말한 단어가 가운데 우물로 모여 서로 섞이며 새 말·새 생명체가 태어남
+  ④ 움직임: 카메라 → 사람마다 다른 붓질의 별도 이미지 (화자 모드 / 자리별 모드)
+  ⑤ 다른 나: 거울↔찍힌 나 / 슬릿스캔 / 틈
+*/
+:root{--fg:#e8e6e1;--dim:#8a877f;--bg:#07070a}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;overflow:hidden}
+canvas#stage{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+#ui{position:fixed;left:16px;bottom:14px;right:16px;display:flex;gap:10px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;pointer-events:none;font-size:13px;z-index:3}
+#ui>*{pointer-events:auto}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip{border:1px solid rgba(255,255,255,.18);padding:6px 11px;border-radius:999px;background:rgba(0,0,0,.5);cursor:pointer;display:flex;gap:7px;align-items:center;backdrop-filter:blur(6px);user-select:none}
+.chip .dot{width:9px;height:9px;border-radius:50%}
+.chip .k{color:var(--dim);font-size:11px}
+.chip.on{border-color:var(--fg);box-shadow:0 0 0 1px var(--fg) inset}
+.chip .nm{outline:none;min-width:1em}
+.btn,.modes button{background:rgba(0,0,0,.5);color:var(--fg);border:1px solid rgba(255,255,255,.18);border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
+.btn.on{background:var(--fg);color:#000}
+.modes{display:flex;gap:4px;flex-wrap:wrap}
+.modes button.on{background:var(--fg);color:#000}
+#meter{font-variant-numeric:tabular-nums;color:var(--dim);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+#title{position:fixed;left:18px;top:14px;font-size:14px;letter-spacing:.06em;color:var(--dim);pointer-events:none;z-index:3}
+#note{position:fixed;right:18px;top:14px;color:var(--dim);font-size:12px;pointer-events:none;text-align:right;max-width:46vw;line-height:1.6;z-index:3}
+.box{position:fixed;left:50%;top:44px;transform:translateX(-50%);display:none;z-index:5}
+.box input{width:min(560px,82vw);background:rgba(0,0,0,.75);border:1px solid rgba(255,255,255,.3);color:var(--fg);padding:11px 14px;border-radius:8px;font:inherit;font-size:16px;outline:none}
+body.hideui #ui,body.hideui #title,body.hideui #note{display:none}
+body.hideui{cursor:none}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(ellipse at center,#16151c 0%,#07070a 70%);z-index:10;text-align:center;padding:24px;overflow:auto}
+#start h1{font-weight:300;font-size:clamp(34px,6vw,68px);margin:0;letter-spacing:.03em}
+#start p{color:var(--dim);max-width:620px;line-height:1.75;margin:0}
+#start .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+#start .btn{padding:11px 20px;font-size:15px}
+#start .btn.primary{background:var(--fg);color:#000}
+#keys{font-size:12.5px;color:var(--dim);line-height:2;max-width:680px}
+kbd{border:1px solid #555;border-radius:4px;padding:0 5px;font-family:inherit;font-size:11px;color:var(--fg)}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="title">'나', '나' 찍기</div>
+<div id="note"></div>
+<div class="box" id="typer"><input id="typeIn" placeholder="대사 입력 후 Enter — 현재 화자의 말로 들어갑니다 (Esc 닫기)"></div>
+<div class="box" id="keybox"><input id="keyIn" type="password" autocomplete="off" placeholder="Anthropic API 키 (선택) — Enter 적용 · 이 창을 닫으면 사라집니다"></div>
+
+<div id="ui">
+  <div class="chips" id="chips"></div>
+  <div class="chips">
+    <button class="btn" id="addP" title="배우 추가">＋ 배우</button>
+    <button class="btn" id="delP" title="배우 빼기">－</button>
+    <button class="btn" id="zoneB" title="움직임을 자리별로 나눠 각 배우에게">자리별 Z</button>
+  </div>
+  <div class="modes" id="modes">
+    <button data-m="all" class="on">합성 R</button>
+    <button data-m="self">자아 Q</button>
+    <button data-m="dream">꿈 D</button>
+    <button data-m="director">감독 V</button>
+    <button data-m="sense">감각 A</button>
+    <button data-m="move">움직임 W</button>
+    <button data-m="other">다른 나 E</button>
+  </div>
+  <div id="meter">—</div>
+</div>
+
+<div id="start">
+  <h1>'나', '나' 찍기</h1>
+  <p>말하는 사람마다 움직이는 형상이 생기고, 그 사람이 한 말의 맥락이 하나의 꿈 풍경이 됩니다. 말한 단어들은 가운데 우물로 모여 다른 사람의 말과 섞이며 새로운 말로 다시 태어나고, 몸짓은 사람마다 다른 붓질로 남습니다.</p>
+  <div class="row">
+    <button class="btn primary" id="go">카메라·마이크로 시작</button>
+    <button class="btn" id="demo">데모 모드 (장비 없이)</button>
+  </div>
+  <div id="keys">
+    <kbd>1</kbd>–<kbd>6</kbd> 지금 말하는 배우 &nbsp; <kbd>0</kbd> 관객 &nbsp; <kbd>T</kbd> 대사 타이핑 &nbsp; <kbd>Z</kbd> 움직임 자리별/화자별<br>
+    <kbd>V</kbd> 감독 모드 — 카메라 든 사람의 렌즈로 찍기 &nbsp; <kbd>Space</kbd> 컷(장면 저장) &nbsp; <kbd>B</kbd> 이 감독의 카메라 바꾸기<br>
+    <kbd>R</kbd> 합성 <kbd>Q</kbd> 자아 <kbd>D</kbd> 꿈 <kbd>W</kbd> 움직임 <kbd>E</kbd> 다른 나 &nbsp; <kbd>X</kbd> 다른 나 방식 &nbsp; <kbd>[</kbd> <kbd>]</kbd> 지연 &nbsp; <kbd>F</kbd> 되먹임<br>
+    <kbd>A</kbd> 감각 — 얼굴 표정·손·몸·소리 분류·음높이·빛·터치를 추적하는 모습 &nbsp; 손가락 집기 = 섞기 / 컷<br>
+    <kbd>K</kbd> Claude API 키 넣기 (선택: 맥락을 더 깊게 해석) &nbsp; <kbd>C</kbd> 지우기 &nbsp; <kbd>S</kbd> 스냅샷 &nbsp; <kbd>H</kbd> UI 숨김 &nbsp; <kbd>G</kbd> 전체화면
+  </div>
+</div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const FONT='"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif';
+const cv=$('#stage'), g=cv.getContext('2d');
+const fbCv=document.createElement('canvas'), fg=fbCv.getContext('2d');
+const motionCv=document.createElement('canvas'); motionCv.width=640; motionCv.height=480;
+const mg=motionCv.getContext('2d');
+const AW=96, AH=72;
+const vidCv=document.createElement('canvas'); vidCv.width=AW; vidCv.height=AH;
+const vg=vidCv.getContext('2d',{willReadFrequently:true});
+const DPR=Math.min(2,window.devicePixelRatio||1);
+let W=0,H=0;
+const rnd=(s,i)=>{const x=Math.sin(s*999+i*12.9898)*43758.5453;return x-Math.floor(x);};
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function mixHue(a,b,f){let d=((b-a+540)%360)-180;return (a+d*f+360)%360;}
+
+const S={mode:'all',other:0,feedback:false,demo:false,running:false,active:0,delay:3,zone:false,
+  level:0,sps:0,voice:false,motion:0,mcx:.5,mcy:.5};
+const OTHER_NAMES=['거울의 나 ↔ 찍힌 나','시간의 단면 (슬릿스캔)','틈: 지금의 나 − 지난 나'];
+
+// ---------- 맥락 사전: 주제(꿈의 재료)와 정서 ----------
+// '=' 로 시작하는 어간은 단어가 그것으로 시작할 때만 맞음 (한 글자 오인 방지)
+const THEMES={
+  '물':{stems:['물','바다','=비','빗','강물','=강','파도','호수','젖','수영','흐르','눈물','=섬'],hue:200,img:['파도','빗방울','물결','깊은 물']},
+  '하늘':{stems:['하늘','날개','날아','날고','=새','구름','바람','비행','높이','공중','떠오'],hue:185,img:['구름','날개','바람','새떼']},
+  '밤':{stems:['=밤','=별','=달','어둠','어두','새벽','=잠','자고','잠들'],hue:240,img:['별','달','그림자','새벽']},
+  '숲':{stems:['나무','=숲','=꽃','=풀','=산','=흙','자연','씨앗','=봄','=잎'],hue:120,img:['나무','꽃','숲길','씨앗']},
+  '집':{stems:['=집','엄마','아빠','가족','=방','어머니','아버지','할머니','할아버지','동생','언니','오빠','=형','누나','=밥','창문'],hue:32,img:['창문','지붕','식탁','문']},
+  '도시':{stems:['도시','=길','=차','회사','학교','지하철','버스','거리','건물','=돈','출근'],hue:215,img:['골목','신호등','빌딩','지하철']},
+  '기억':{stems:['기억','어릴','어렸','옛날','예전','시간','어제','추억','과거','그때','처음','잊','오래'],hue:280,img:['시계','사진','계단','오래된 편지']},
+  '불안':{stems:['불안','무섭','무서','두려','걱정','떨려','외롭','외로','혼자','아프','아파','슬프','슬퍼','=울','길을 잃','잃어'],hue:350,img:['금','가시','유리 조각','떨림']},
+  '사랑':{stems:['사랑','좋아','행복','따뜻','=웃','웃음','기쁘','기뻐','고마','친구','안아','설레','=손'],hue:15,img:['손','온기','불빛','꽃잎']},
+  '눈':{stems:['=눈','보이','보고','봤','본다','거울','카메라','=찍','사진','얼굴','모습','자신','=나는','=내가'],hue:50,img:['눈동자','거울','렌즈','얼굴']},
+  '꿈':{stems:['=꿈','꿨','꾸는','미래','되고','싶어','싶다','바라','상상','희망','언젠가'],hue:300,img:['문','다리','빛','깃털']},
+};
+const TK=Object.keys(THEMES);
+const POS=['좋','행복','기쁘','기뻐','웃','사랑','설레','고마','따뜻','재밌','즐거','신나'];
+const NEG=['슬프','슬퍼','무섭','무서','불안','싫','아프','아파','외롭','외로','울','힘들','두려','짜증','화나','잃'];
+const STOP=new Set(['나','너','그','저','이','것','거','수','좀','그냥','진짜','너무','정말','아','음','어','네','예','응','그래서','그런데','근데','그리고','하지만','그래','이제','막','뭐','왜','그거','이거','저거','우리','저','제','내','나는','저는','제가','내가','있어','있는','없어','했어','하는','해서','같아','같은','거야','이런','그런','저런','많이','다시','지금','오늘','그때','때','더','안','못','잘','다','또','한','게','건','걸','줄']);
+const JOSA=['에서','에게','한테','으로','부터','까지','처럼','보다','이랑','은','는','이','가','을','를','에','의','도','와','과','로','랑','만','요'];
+const clean=w=>w.replace(/[^\p{L}\p{N}]/gu,'');
+function stripJosa(w){for(const p of JOSA)if(w.length>p.length+1&&w.endsWith(p))return w.slice(0,-p.length);return w;}
+function wordThemes(w,raw){return TK.filter(k=>THEMES[k].stems.some(s=>s[0]==='='?(w.startsWith(s.slice(1))||raw.startsWith(s.slice(1))):raw.includes(s)));}
+const hasB=w=>{const c=w.charCodeAt(w.length-1);return c>=0xAC00&&c<=0xD7A3&&(c-0xAC00)%28!==0;};
+const josa=(w,a,b)=>w+(hasB(w)?a:b);
+
+// ---------- 인물 ----------
+const PALETTE=[[14,85,62],[44,90,60],[158,60,55],[200,80,64],[262,70,72],[322,70,68]];
+let personas=[],links={};
+const pool=[],fusions=[],born=[],transcript=[],parts=[];
+function newGesture(){return {amt:0,spread:0,vel:0,vert:.5,jerk:0,dx:0,dy:0,lx:null,ly:null,lv:0,cx:.5,cy:.5,fed:false,trail:null};}
+function makePersona(i,name){const [h,s,l]=PALETTE[i%6];
+  return {name,h,s,l,brush:i%6,x:0,y:0,hx:0,hy:0,vx:0,vy:0,energy:0,rate:0,phase:Math.random()*6.28,rot:0,spoken:0,words:[],seed:Math.random()*100,
+    audience:false,themes:{},mood:0,dreamTitle:'',dreamLine:'',titleKey:'',llmUntil:0,g:newGesture(),
+    cam:i,lens:makeLensCv(),shots:[],lastLine:'',zx:.5,zy:.5,flash:0,yaw:0,armsUp:0,handLift:0,lean:0,blinkPrev:false,browPrev:false,pinchPrev:false,_pinch:false};}
+function makeAudience(){const p=makePersona(0,'관객');p.h=0;p.s=0;p.l=86;p.brush=0;p.audience=true;return p;}
+const perfCount=()=>personas.filter(p=>!p.audience).length;
+function selfArea(){return S.mode==='all'?{x:0,y:0,w:W*0.66,h:H}:{x:0,y:0,w:W,h:H};}
+function poolPos(){const a=selfArea();return {x:a.x+a.w/2,y:a.y+a.h*0.47,r:Math.min(a.w,a.h)*(S.mode==='dream'?0.1:0.075)};}
+function layoutHomes(){
+  const a=selfArea(),perf=personas.filter(p=>!p.audience),n=perf.length,rx=S.mode==='dream'?0.33:0.31,ry=S.mode==='dream'?0.3:0.3;
+  perf.forEach((p,i)=>{const t=Math.PI/2+(i+1)/(n+1)*Math.PI*2;p.hx=a.x+a.w/2+Math.cos(t)*a.w*rx;p.hy=a.y+a.h*0.47+Math.sin(t)*a.h*ry;if(!p.x){p.x=p.hx;p.y=p.hy;}});
+  const au=personas.find(p=>p.audience);if(au){au.hx=a.x+a.w/2;au.hy=a.y+a.h*0.82;if(!au.x){au.x=au.hx;au.y=au.hy;}}
+}
+function initPersonas(n){personas=[];for(let i=0;i<n;i++)personas.push(makePersona(i,'배우 '+(i+1)));personas.push(makeAudience());links={};layoutHomes();renderChips();}
+function personaR(p){return 22+Math.min(64,Math.sqrt(p.spoken)*7)+p.energy*100+p.g.amt*50+p.armsUp*40+p.handLift*20;}
+function topThemes(p,n=3){return Object.entries(p.themes).filter(e=>e[1]>0.2).sort((a,b)=>b[1]-a[1]).slice(0,n);}
+
+function resize(){W=innerWidth;H=innerHeight;cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);g.setTransform(DPR,0,0,DPR,0,0);fbCv.width=cv.width;fbCv.height=cv.height;layoutHomes();}
+addEventListener('resize',resize);
+
+// ---------- UI ----------
+function renderChips(){
+  const box=$('#chips');box.innerHTML='';
+  personas.forEach((p,i)=>{
+    const c=document.createElement('div');c.className='chip'+(i===S.active?' on':'');
+    const dot=document.createElement('span');dot.className='dot';dot.style.background=`hsl(${p.h},${p.s}%,${p.l}%)`;
+    const k=document.createElement('span');k.className='k';k.textContent=p.audience?'0':String(i+1);
+    const nm=document.createElement('span');nm.className='nm';nm.textContent=p.name;nm.spellcheck=false;
+    nm.addEventListener('dblclick',e=>{e.stopPropagation();nm.contentEditable='true';nm.focus();});
+    nm.addEventListener('input',()=>{p.name=nm.textContent.trim()||p.name;});
+    nm.addEventListener('blur',()=>{nm.contentEditable='false';});
+    nm.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();nm.blur();}});
+    c.append(dot,k,nm);c.addEventListener('click',()=>setActive(i));box.appendChild(c);
+  });
+}
+function setActive(i){
+  if(i<0||i>=personas.length)return;
+  if(S.active!==i){const a=Math.min(S.active,i),b=Math.max(S.active,i),key=a+'-'+b;links[key]=(links[key]||0)+1;}
+  S.active=i;document.querySelectorAll('#chips .chip').forEach((c,j)=>c.classList.toggle('on',j===i));
+  const p=personas[i];emit(p.x,p.y,p.h,p.s,p.l,40,4);
+}
+function setMode(m){S.mode=m;document.querySelectorAll('#modes button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));layoutHomes();
+  if(m==='other')note('다른 나 · '+OTHER_NAMES[S.other]+' · 지연 '+S.delay+'초');
+  if(m==='director')note('감독 · 카메라를 든 사람(지금 화자)의 렌즈로 찍힙니다 · Space 또는 손가락 집기 = 컷');
+  if(m==='sense')note('감각 · 얼굴·손·몸·소리·빛·터치를 읽는 모습');
+  if(m==='dream')note('꿈 · 말의 맥락이 각자의 꿈이 되고, 가운데에서 말이 섞여 새로 태어납니다');}
+function setZone(on){S.zone=on;$('#zoneB').classList.toggle('on',on);
+  note(on?'자리별 움직임 — 화면을 왼쪽부터 배우 1, 2, 3…의 자리로 나눕니다':'화자별 움직임 — 지금 말하는 사람이 몸짓의 주인입니다');}
+document.querySelectorAll('#modes button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.m)));
+function resetPeople(){links={};pool.length=0;S.active=Math.min(S.active,personas.length-1);layoutHomes();renderChips();}
+$('#addP').addEventListener('click',()=>{if(perfCount()>=6)return;const n=perfCount();personas.splice(n,0,makePersona(n,'배우 '+(n+1)));resetPeople();});
+$('#delP').addEventListener('click',()=>{if(perfCount()<=1)return;personas.splice(perfCount()-1,1);resetPeople();});
+$('#zoneB').addEventListener('click',()=>setZone(!S.zone));
+let noteT=0;function note(t,ms=4500){$('#note').textContent=t;clearTimeout(noteT);noteT=setTimeout(()=>$('#note').textContent='',ms);}
+
+// ---------- 입자 ----------
+function emit(x,y,h,s,l,n,spd){for(let i=0;i<n&&parts.length<3500;i++){const a=Math.random()*6.283,v=spd*(0.3+Math.random());parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:1,h,s,l,sz:1+Math.random()*2.2});}}
+function drawParts(){g.globalCompositeOperation='lighter';
+  for(let i=parts.length-1;i>=0;i--){const q=parts[i];q.x+=q.vx;q.y+=q.vy;q.vx*=0.985;q.vy*=0.985;q.life-=0.011;
+    if(q.life<=0){parts.splice(i,1);continue;}g.fillStyle=`hsla(${q.h},${q.s}%,${q.l}%,${q.life*0.8})`;g.fillRect(q.x,q.y,q.sz,q.sz);}
+  g.globalCompositeOperation='source-over';}
+
+// ---------- 소리: 음량, 말속도 ----------
+let actx=null,analyser=null,tbuf=null;
+function initAudio(stream){const AC=window.AudioContext||window.webkitAudioContext;actx=new AC();const src=actx.createMediaStreamSource(stream);
+  analyser=actx.createAnalyser();analyser.fftSize=1024;analyser.smoothingTimeConstant=0.5;src.connect(analyser);tbuf=new Float32Array(analyser.fftSize);}
+let floor=0.01,above=false;const onsets=[];
+function readAudio(t){
+  let lvl=0;
+  if(S.demo){const talk=(Math.sin(t*0.0007)+Math.sin(t*0.0013+1))>-0.4,syl=Math.max(0,Math.sin(t*0.022*(1+0.6*Math.sin(t*0.00031))));lvl=talk?syl*0.16*(0.6+0.4*Math.random()):0.003*Math.random();}
+  else if(analyser){analyser.getFloatTimeDomainData(tbuf);let s=0;for(let i=0;i<tbuf.length;i++)s+=tbuf[i]*tbuf[i];lvl=Math.sqrt(s/tbuf.length);}
+  if(lvl<floor)floor=floor*0.9+lvl*0.1;else floor+=(lvl-floor)*0.0008;
+  const thr=Math.max(0.012,floor*3);
+  if(!above&&lvl>thr){above=true;onsets.push(t);}else if(above&&lvl<thr*0.6)above=false;
+  while(onsets.length&&t-onsets[0]>2500)onsets.shift();
+  S.level+=(lvl-S.level)*0.3;S.sps+=(onsets.length/2.5-S.sps)*0.05;S.voice=lvl>thr;
+}
+
+// ---------- 영상: 움직임 + 자리별 몸짓 특징 ----------
+let video=null;const prevGray=new Float32Array(AW*AH),diff=new Float32Array(AW*AH),cellOwner=new Int8Array(AW*AH);
+const HIST=300,hist=[];let lastPush=0;
+function demoFigure(cx,cy,ph,sc,t){
+  const x=cx+Math.sin(t*0.0009*sc+ph)*AW*0.18/sc,y=cy;
+  vg.fillStyle='#d8d8d8';vg.beginPath();vg.ellipse(x,y-AH*0.24,AW*0.06/sc,AH*0.1,0,0,7);vg.fill();
+  vg.beginPath();vg.ellipse(x,y+AH*0.12,AW*0.11/sc,AH*0.24,0,0,7);vg.fill();
+  const ax=Math.sin(t*0.0032*sc+ph*2)*AH*0.25;vg.lineWidth=3;vg.strokeStyle='#b0b0b0';vg.beginPath();
+  vg.moveTo(x,y-AH*0.04);vg.lineTo(x+AW*0.18/sc,y-ax);vg.moveTo(x,y-AH*0.04);vg.lineTo(x-AW*0.18/sc,y+ax*0.6*(ph%2?-1:1));vg.stroke();
+}
+function readVideo(t){
+  const zones=S.zone?Math.max(1,perfCount()):1;
+  if(S.demo){vg.fillStyle='#000';vg.fillRect(0,0,AW,AH);
+    if(S.zone){const n=Math.min(zones,4);for(let i=0;i<n;i++)demoFigure(AW-(i+0.5)/zones*AW,AH*0.52,i*1.7,1+i*0.35+(n>2?0.6:0),t);}
+    else demoFigure(AW/2,AH*0.52+Math.sin(t*0.0016)*AH*0.06,0,1,t);}
+  else if(video&&video.readyState>=2)vg.drawImage(video,0,0,AW,AH);else return;
+  const d=vg.getImageData(0,0,AW,AH).data,fr=new Uint8Array(AW*AH);
+  const zm=new Float32Array(zones),zx=new Float32Array(zones),zy=new Float32Array(zones),zxx=new Float32Array(zones),zyy=new Float32Array(zones);
+  let mot=0,sx=0,sy=0,lum=0;
+  for(let i=0,j=0;i<AW*AH;i++,j+=4){const v=d[j]*0.3+d[j+1]*0.59+d[j+2]*0.11;fr[i]=v;lum+=v;
+    const df=Math.abs(v-prevGray[i]);diff[i]=df>22?df:0;prevGray[i]=v;
+    if(diff[i]){const dxp=(AW-1-(i%AW))/AW,dyp=((i/AW)|0)/AH,z=Math.min(zones-1,Math.floor(dxp*zones));
+      cellOwner[i]=S.zone?z:S.active;mot+=df;sx+=dxp*df;sy+=dyp*df;zm[z]+=df;zx[z]+=dxp*df;zy[z]+=dyp*df;zxx[z]+=dxp*dxp*df;zyy[z]+=dyp*dyp*df;}}
+  S.light+=(lum/(AW*AH*255)-S.light)*0.05;
+  if(t-lastPush>=33){hist.push(fr);if(hist.length>HIST)hist.shift();lastPush=t;}
+  S.motion+=(Math.min(1,mot/(AW*AH*10))-S.motion)*0.2;
+  if(mot>0){S.mcx+=(sx/mot-S.mcx)*0.25;S.mcy+=(sy/mot-S.mcy)*0.25;}
+  personas.forEach(p=>p.g.fed=false);
+  for(let z=0;z<zones;z++){const p=personas[S.zone?z:S.active];if(!p)continue;
+    const m=zm[z],amt=Math.min(1,m/(AW*AH*10/zones));
+    if(m>0){const cx=zx[z]/m,cy=zy[z]/m,spread=Math.sqrt(Math.max(0,zxx[z]/m-cx*cx+zyy[z]/m-cy*cy));feedGesture(p,amt,cx,cy,spread);}
+    else feedGesture(p,0,0,0,0);}
+  personas.forEach(p=>{if(!p.g.fed){const G=p.g;G.amt*=0.94;G.vel*=0.95;G.jerk*=0.95;G.dx*=0.9;G.dy*=0.9;G.lx=null;}});
+}
+function feedGesture(p,amt,cx,cy,spread){const G=p.g;G.fed=true;G.amt+=(amt-G.amt)*0.2;
+  if(amt>0.008){if(G.lx!=null){const dx=cx-G.lx,dy=cy-G.ly,v=Math.hypot(dx,dy);
+      G.jerk+=(Math.min(1,Math.abs(v-G.lv)*25)-G.jerk)*0.1;G.vel+=(v-G.vel)*0.15;G.lv=v;G.dx+=(dx-G.dx)*0.3;G.dy+=(dy-G.dy)*0.3;
+      G.vert+=((Math.abs(dy)+1e-4)/(Math.abs(dx)+Math.abs(dy)+2e-4)-G.vert)*0.05;}
+    G.lx=cx;G.ly=cy;G.cx=cx;G.cy=cy;G.spread+=(spread-G.spread)*0.1;}
+  else{G.lx=null;G.vel*=0.95;G.jerk*=0.95;G.dx*=0.9;G.dy*=0.9;G.spread*=0.99;}}
+
+// ---------- 움직임 레이어: 사람마다 다른 붓 ----------
+function brush(type,x,y,cw,ch,a,i,t){const s=cw*0.35*(1+a),mx=x+cw/2,my=y+ch/2;
+  switch(type){
+    case 0:mg.fillRect(mx-s/2,my-s/2,s,s);break;
+    case 1:{const an=i*0.37+t*0.0006;mg.beginPath();mg.moveTo(mx-Math.cos(an)*s,my-Math.sin(an)*s);mg.lineTo(mx+Math.cos(an)*s,my+Math.sin(an)*s);mg.stroke();break;}
+    case 2:mg.beginPath();mg.arc(mx,my,s*0.6,0,6.283);mg.stroke();break;
+    case 3:mg.beginPath();mg.moveTo(mx-s/2,my);mg.lineTo(mx+s/2,my);mg.moveTo(mx,my-s/2);mg.lineTo(mx,my+s/2);mg.stroke();break;
+    case 4:mg.beginPath();mg.moveTo(x,y+ch);mg.lineTo(x+cw*(0.5+a),y+ch*(0.5-a));mg.stroke();break;
+    default:mg.beginPath();mg.moveTo(mx,my-s*0.6);mg.lineTo(mx+s*0.5,my+s*0.4);mg.lineTo(mx-s*0.5,my+s*0.4);mg.closePath();mg.stroke();}}
+function updateMotionLayer(t){
+  const MW=motionCv.width,MH=motionCv.height,cw=MW/AW,ch=MH/AH;
+  mg.globalCompositeOperation='destination-out';mg.fillStyle='rgba(0,0,0,0.035)';mg.fillRect(0,0,MW,MH);
+  mg.globalCompositeOperation='lighter';mg.lineWidth=1.2;
+  for(let i=0;i<AW*AH;i++){const df=diff[i];if(!df)continue;
+    const p=personas[cellOwner[i]]||personas[S.active];if(!p)continue;
+    const x=(AW-1-(i%AW))*cw,y=((i/AW)|0)*ch,a=Math.min(1,df/120);
+    const c=`hsla(${p.h},${p.s||0}%,${clamp(p.l-10+a*30,30,95)}%,${a*0.5})`;mg.fillStyle=c;mg.strokeStyle=c;brush(p.brush,x,y,cw,ch,a,i,t);}
+  personas.forEach(p=>{const G=p.g;
+    if(G.fed&&G.amt>0.01){const cur={x:G.cx*MW,y:G.cy*MH};
+      if(G.trail){mg.strokeStyle=`hsla(${p.h},${p.s}%,${Math.min(92,p.l+15)}%,0.6)`;mg.lineWidth=1+G.amt*30;mg.lineCap='round';mg.beginPath();mg.moveTo(G.trail.x,G.trail.y);mg.lineTo(cur.x,cur.y);mg.stroke();}
+      G.trail=cur;}else G.trail=null;});
+  mg.globalCompositeOperation='source-over';senseInk();
+}
+function drawMovePanel(a,framed){
+  g.save();g.beginPath();g.rect(a.x,a.y,a.w,a.h);g.clip();g.fillStyle='rgba(4,4,6,0.85)';g.fillRect(a.x,a.y,a.w,a.h);
+  const sc=Math.min(a.w/motionCv.width,a.h/motionCv.height)*(framed?0.94:1),w=motionCv.width*sc,h=motionCv.height*sc,ox=a.x+(a.w-w)/2,oy=a.y+(a.h-h)/2;
+  g.drawImage(motionCv,ox,oy,w,h);
+  if(S.zone){const n=perfCount();g.strokeStyle='rgba(255,255,255,0.08)';g.setLineDash([2,6]);
+    for(let i=1;i<n;i++){const x=ox+w*i/n;g.beginPath();g.moveTo(x,oy);g.lineTo(x,oy+h);g.stroke();}g.setLineDash([]);
+    g.font='11px '+FONT;g.textAlign='center';g.textBaseline='top';
+    for(let i=0;i<n;i++){const p=personas[i];g.fillStyle=`hsla(${p.h},${p.s}%,${p.l}%,0.7)`;g.fillText(p.name,ox+w*(i+0.5)/n,oy+h+8);}}
+  if(framed){g.strokeStyle='rgba(255,255,255,0.12)';g.beginPath();g.moveTo(a.x+0.5,a.y);g.lineTo(a.x+0.5,a.y+a.h);g.stroke();}
+  g.fillStyle='rgba(232,230,225,0.55)';g.font='12px '+FONT;g.textAlign='left';g.textBaseline='top';
+  g.fillText(S.zone?'움직임 · 자리별':'움직임 · 화자별',a.x+14,a.y+44);
+  g.fillStyle='rgba(232,230,225,0.25)';g.fillRect(a.x+14,a.y+64,Math.min(a.w-28,140),2);
+  g.fillStyle='rgba(232,230,225,0.8)';g.fillRect(a.x+14,a.y+64,Math.min(a.w-28,140)*S.motion,2);
+  g.restore();
+}
+
+// ---------- 다른 나 ----------
+const tmp=new Uint8Array(AW*AH);
+function dotField(fr,mirror,ox,oy,c,h,s,l,k){
+  const L=5,paths=[];for(let i=0;i<L;i++)paths.push(new Path2D());
+  for(let y=0;y<AH;y++)for(let x=0;x<AW;x++){const lv=Math.floor(fr[y*AW+x]/256*L);if(lv<1)continue;
+    const px=ox+((mirror?AW-1-x:x)+0.5)*c,py=oy+(y+0.5)*c,r=c*0.5*(lv/L);paths[lv].moveTo(px+r,py);paths[lv].arc(px,py,r,0,6.283);}
+  for(let lv=1;lv<L;lv++){g.fillStyle=`hsla(${h},${s}%,${l}%,${(0.12+lv/L*0.6)*k})`;g.fill(paths[lv]);}
+}
+function drawOther(t,a,k){
+  const n=hist.length;if(!n)return;
+  const cur=hist[n-1],past=hist[Math.max(0,n-1-Math.round(S.delay*30))];
+  const c=Math.max(a.w/AW,a.h/AH),ox=a.x+(a.w-AW*c)/2,oy=a.y+(a.h-AH*c)/2,p=personas[S.active]||personas[0];
+  g.save();g.beginPath();g.rect(a.x,a.y,a.w,a.h);g.clip();g.globalCompositeOperation='lighter';
+  if(S.other===0){dotField(cur,true,ox,oy,c,p.h,Math.max(p.s,30),p.l,k);dotField(past,false,ox,oy,c,(p.h+150)%360,45,72,k*0.85);}
+  else if(S.other===1){const span=Math.min(n-1,150);
+    for(let x=0;x<AW;x++){const fr=hist[n-1-Math.round(x/(AW-1)*span)];for(let y=0;y<AH;y++)tmp[y*AW+x]=fr[y*AW+x];}
+    dotField(tmp,true,ox,oy,c,p.h,Math.max(p.s,30),p.l,k);}
+  else{for(let i=0;i<tmp.length;i++)tmp[i]=Math.min(255,Math.abs(cur[i]-past[i])*2.4);
+    dotField(tmp,true,ox,oy,c,0,0,92,k);dotField(cur,true,ox,oy,c,p.h,Math.max(p.s,30),p.l,k*0.25);}
+  g.restore();
+}
+
+// ---------- 대사 → 맥락 분석 ----------
+function analyzeLine(p,txt){
+  const hit={};let pos=0,neg=0;
+  txt.split(/\s+/).forEach(w=>{const raw=clean(w);if(!raw)return;const core=stripJosa(raw);
+    wordThemes(core,raw).forEach(k=>hit[k]=(hit[k]||0)+1);
+    if(POS.some(s=>raw.includes(s)))pos++;if(NEG.some(s=>raw.includes(s)))neg++;});
+  for(const k in hit)p.themes[k]=(p.themes[k]||0)+hit[k];
+  if(pos||neg)p.mood+=(clamp((pos-neg)*0.5,-1,1)-p.mood)*0.45;
+  updateDreamTitle(p);
+}
+function themeImg(p,k){const a=THEMES[k].img;return a[Math.floor(rnd(p.seed,k.charCodeAt(0))*a.length)];}
+function updateDreamTitle(p){
+  if(performance.now()<p.llmUntil)return;
+  const top=topThemes(p,2),key=top.map(e=>e[0]).join();if(key===p.titleKey)return;p.titleKey=key;
+  if(!top.length){p.dreamTitle='';return;}
+  p.dreamTitle=top.length>1?`${josa(themeImg(p,top[0][0]),'과','와')} ${themeImg(p,top[1][0])}의 꿈`:`${themeImg(p,top[0][0])}의 꿈`;p.dreamLine='';
+}
+function addLine(txt,pi=S.active){
+  const p=personas[pi];txt=(txt||'').trim();if(!p||!txt)return;
+  transcript.push({who:p.name,txt});p.lastLine=txt;if(transcript.length>200)transcript.shift();
+  analyzeLine(p,txt);
+  txt.split(/\s+/).forEach((w,k)=>{const raw=clean(w);if(!raw)return;const core=stripJosa(raw);
+    p.words.push({txt:w,core,themes:wordThemes(core,raw),fuse:!STOP.has(core)&&!STOP.has(raw),state:'orbit',
+      hold:3.5+Math.random()*2+k*0.15,fade:2,age:0,delay:k*0.14,a:Math.random()*6.283,d:0,sp:(Math.random()<.5?-1:1)*(0.2+Math.random()*0.35),
+      sz:13+Math.min(10,raw.length*1.2),x:p.x,y:p.y});});
+  if(p.words.length>70)p.words.splice(0,p.words.length-70);
+  p.spoken+=txt.length*0.08;emit(p.x,p.y,p.h,p.s,p.l,30,3);interim='';
+}
+
+// ---------- 음성 인식 ----------
+let rec=null,recOn=false,interim='';
+function initSpeech(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){note('이 브라우저는 음성 인식을 지원하지 않습니다 — T 키로 대사를 입력하세요',8000);return;}
+  rec=new SR();rec.lang='ko-KR';rec.continuous=true;rec.interimResults=true;
+  rec.onresult=e=>{let it='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)addLine(r[0].transcript);else it+=r[0].transcript;}interim=it;};
+  rec.onend=()=>{if(recOn)setTimeout(()=>{try{rec.start();}catch(_){}},250);};
+  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){recOn=false;note('음성 인식 권한이 없습니다 — T 키로 대사를 입력하세요',8000);}};
+  recOn=true;try{rec.start();}catch(_){}
+}
+
+// ---------- 선택: Claude로 맥락 해석 ----------
+const LLM={key:'',model:'claude-haiku-5-5',busy:false,lastN:0,last:-1e9,queue:[]};
+async function llmTick(t){
+  if(!LLM.key||LLM.busy||transcript.length===LLM.lastN||t-LLM.last<15000)return;
+  LLM.busy=true;LLM.last=t;LLM.lastN=transcript.length;
+  const lines=transcript.slice(-40).map(l=>l.who+': '+l.txt).join('\n');
+  const prompt=`다음은 공연 '‘나’, ‘나’ 찍기' 중 배우와 관객이 나눈 대화 기록입니다.
+<대화>
+${lines}
+</대화>
+각 화자가 한 말의 맥락(되풀이되는 주제, 정서, 말하지 않은 바람)을 읽고, 그 사람이 지금 꾸고 있을 법한 '꿈'을 추상적으로 해석하세요.
+화자 이름: ${personas.map(p=>p.name).join(', ')}
+themes에는 다음 키만 쓰세요: ${TK.join(', ')}
+JSON만 출력하세요:
+{"dreams":[{"name":"화자 이름","themes":{"키":0~1},"mood":-1~1,"title":"꿈의 제목 12자 이내","line":"그 꿈을 그리는 한 줄 28자 이내"}],"fusions":["서로 다른 화자의 말을 섞어 만든 새 낱말이나 짧은 구절 (5개)"]}
+말한 적 없는 화자는 빼세요.`;
+  try{
+    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':LLM.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:LLM.model,max_tokens:1200,messages:[{role:'user',content:prompt}]})});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const j=await r.json(),txt=(j.content||[]).map(c=>c.text||'').join(''),m=txt.match(/\{[\s\S]*\}/);
+    if(!m)throw new Error('응답 형식');const data=JSON.parse(m[0]);
+    (data.dreams||[]).forEach(d=>{const p=personas.find(q=>q.name===d.name);if(!p)return;
+      for(const k in (d.themes||{}))if(THEMES[k])p.themes[k]=(p.themes[k]||0)*0.5+clamp(Number(d.themes[k])||0,0,1)*4;
+      if(typeof d.mood==='number')p.mood=clamp(d.mood,-1,1);
+      if(d.title){p.dreamTitle=String(d.title).slice(0,24);p.dreamLine=d.line?String(d.line).slice(0,40):'';p.llmUntil=performance.now()+45000;}});
+    (data.fusions||[]).forEach(f=>LLM.queue.push(String(f).slice(0,28)));if(LLM.queue.length>20)LLM.queue.splice(0,LLM.queue.length-20);
+    note('맥락 해석 갱신 · Claude');
+  }catch(e){note('맥락 해석 실패: '+e.message+' — 어휘 분석으로 계속합니다',6000);}
+  finally{LLM.busy=false;}
+}
+
+// ---------- 융합: 말 → 우물 → 새 말 ----------
+function splice(A,B){const a=[...A],b=[...B];if(a.length===1&&b.length===1)return A+B;
+  let r=a.slice(0,Math.ceil(a.length/2)).join('')+b.slice(Math.floor(b.length/2)).join('');
+  if(r===A||r===B)r=b.slice(0,Math.ceil(b.length/2)).join('')+a.slice(Math.floor(a.length/2)).join('');
+  if(r===A||r===B)r=A+B;return r;}
+function makePoem(a,b){
+  const ia=a.themes.length?pick(THEMES[a.themes[0]].img):a.txt,ib=b.themes.length?pick(THEMES[b.themes[0]].img):b.txt;
+  return pick([`${ia}의 ${ib}`,`${ia} 속의 ${ib}`,`${josa(ib,'이','가')} 된 ${ia}`,`${josa(ia,'과','와')} ${ib} 사이`]);}
+function makeFusion(a,b,gen){
+  const P=poolPos(),txt=splice(a.txt,b.txt),poem=LLM.queue.length?LLM.queue.shift():makePoem(a,b);
+  const f={txt,poem,ca:[a.h,a.s,a.l],cb:[b.h,b.s,b.l],x:P.x,y:P.y,vx:(Math.random()-.5)*2,vy:-0.8-Math.random(),life:75,max:75,gen,seed:Math.random()*100,themes:[...new Set([...a.themes,...b.themes])],src:a.txt+' + '+b.txt,age:0};
+  fusions.push(f);born.unshift(f);if(born.length>7)born.length=7;
+  emit(P.x,P.y,a.h,a.s,a.l,28,3.2);emit(P.x,P.y,b.h,b.s,b.l,28,3.2);
+  while(fusions.length>26)fusions.shift();
+}
+let lastFuse=0,lastFuse2=0;
+function fuseTick(t){
+  if(pool.length>=2&&t-lastFuse>2200){
+    const a=pool[Math.floor(Math.random()*pool.length)];
+    let cands=pool.filter(b=>b!==a&&b.owner!==a.owner);
+    if(!cands.length&&pool.length>=5)cands=pool.filter(b=>b!==a);
+    if(cands.length){lastFuse=t;
+      const sh=b=>b.themes.filter(k=>a.themes.includes(k)).length+Math.random()*0.8;
+      cands.sort((x,y)=>sh(y)-sh(x));const b=cands[0];
+      pool.splice(pool.indexOf(a),1);pool.splice(pool.indexOf(b),1);makeFusion(a,b,1);}}
+  // 2세대: 새로 태어난 것끼리 다시 섞임
+  if(fusions.length>=6&&t-lastFuse2>9000){lastFuse2=t;
+    const f1=fusions[Math.floor(Math.random()*fusions.length)],others=fusions.filter(f=>f!==f1&&f.ca[0]!==f1.ca[0]);
+    if(others.length){const f2=pick(others);fusions.splice(fusions.indexOf(f1),1);fusions.splice(fusions.indexOf(f2),1);
+      const P=poolPos();const nf={...f1,x:(f1.x+f2.x)/2,y:(f1.y+f2.y)/2};
+      makeFusion({txt:f1.txt,h:f1.ca[0],s:f1.ca[1],l:f1.ca[2],themes:f1.themes},{txt:f2.txt,h:f2.cb[0],s:f2.cb[1],l:f2.cb[2],themes:f2.themes},Math.max(f1.gen,f2.gen)+1);
+      const last=fusions[fusions.length-1];last.x=nf.x;last.y=nf.y;emit(nf.x,nf.y,0,0,95,30,2.5);void P;}}
+}
+function updateFusions(dt,t){
+  const a=selfArea();
+  for(const f of fusions){f.age+=dt;f.life-=dt;
+    f.vx+=Math.sin(t*0.0004+f.seed)*0.012;f.vy+=Math.cos(t*0.0005+f.seed*1.7)*0.012;
+    personas.forEach(p=>{const dx=f.x-p.x,dy=f.y-p.y,d2=dx*dx+dy*dy;if(d2<14000){f.vx+=dx/Math.sqrt(d2+1)*0.05;f.vy+=dy/Math.sqrt(d2+1)*0.05;}});
+    f.vx*=0.985;f.vy*=0.985;f.x+=f.vx;f.y+=f.vy;
+    const m=40;if(f.x<a.x+m)f.vx+=0.08;if(f.x>a.x+a.w-m)f.vx-=0.08;if(f.y<a.y+m+20)f.vy+=0.08;if(f.y>a.y+a.h-m-50)f.vy-=0.08;}
+  for(let i=fusions.length-1;i>=0;i--)if(fusions[i].life<=0)fusions.splice(i,1);
+}
+function drawFusions(t,big){
+  g.textAlign='center';g.textBaseline='middle';
+  for(const f of fusions){
+    const al=Math.min(1,f.life/6,f.age*1.5),z=(12+f.gen*7)*(big?1.35:1);
+    g.save();g.translate(f.x,f.y);g.globalCompositeOperation='lighter';
+    [f.ca,f.cb].forEach((c,j)=>{const an=t*0.0006+f.seed+j*Math.PI,ox=Math.cos(an)*z*0.35,oy=Math.sin(an)*z*0.35;
+      g.beginPath();for(let k=0;k<=40;k++){const th=k/40*6.283,r=z*0.72*(1+0.18*Math.sin(th*(3+j)+t*0.002+f.seed)+0.06*f.gen*Math.sin(th*7-t*0.003));
+        const x=ox+Math.cos(th)*r,y=oy+Math.sin(th)*r;k?g.lineTo(x,y):g.moveTo(x,y);}
+      g.fillStyle=`hsla(${c[0]},${c[1]}%,${c[2]}%,${0.14*al})`;g.fill();g.strokeStyle=`hsla(${c[0]},${c[1]}%,${Math.min(95,c[2]+15)}%,${0.6*al})`;g.lineWidth=1.2;g.stroke();});
+    g.globalCompositeOperation='source-over';
+    const hm=mixHue(f.ca[0],f.cb[0],0.5),sm=(f.ca[1]+f.cb[1])/2;
+    g.font=`${(14+f.gen*3)*(big?1.15:1)}px ${FONT}`;g.fillStyle=`hsla(${hm},${sm}%,88%,${0.95*al})`;g.fillText(f.txt,0,z+14);
+    if(big||f.age<10||f.gen>1){g.font=`12px ${FONT}`;g.fillStyle=`rgba(232,230,225,${0.55*al})`;g.fillText(f.poem,0,z+32);}
+    g.restore();}
+}
+function drawPool(t){
+  const P=poolPos();g.save();g.globalCompositeOperation='lighter';
+  const gr=g.createRadialGradient(P.x,P.y,0,P.x,P.y,P.r*1.3);gr.addColorStop(0,'rgba(232,230,225,0.10)');gr.addColorStop(1,'rgba(232,230,225,0)');g.fillStyle=gr;g.beginPath();g.arc(P.x,P.y,P.r*1.3,0,6.283);g.fill();
+  for(let i=0;i<5;i++){const r=P.r*(0.35+i*0.17),a0=t*0.0004*(i%2?1:-1)*(1+i*0.3)+i;g.strokeStyle=`rgba(232,230,225,${0.05+0.025*(5-i)})`;g.lineWidth=1;g.beginPath();g.arc(P.x,P.y,r,a0,a0+4.2);g.stroke();}
+  const owners=[...new Set(pool.map(w=>w.owner))];
+  owners.forEach((o,j)=>{const p=personas[o];if(!p)return;const a0=t*0.0007+j*6.283/owners.length;g.strokeStyle=`hsla(${p.h},${p.s}%,${p.l}%,0.45)`;g.lineWidth=2;g.beginPath();g.arc(P.x,P.y,P.r*1.05,a0,a0+1.1);g.stroke();});
+  g.globalCompositeOperation='source-over';g.textAlign='center';g.textBaseline='middle';
+  pool.forEach((w,i)=>{w.a+=0.004*(1+(i%3)*0.4)*(w.owner%2?1:-1);w.r+=(P.r*(0.25+(i%4)*0.17)-w.r)*0.02;
+    g.font=`12px ${FONT}`;g.fillStyle=`hsla(${w.h},${w.s}%,${Math.min(92,w.l+12)}%,0.8)`;g.fillText(w.txt,P.x+Math.cos(w.a)*w.r,P.y+Math.sin(w.a)*w.r*0.85);});
+  g.font=`11px ${FONT}`;g.fillStyle='rgba(232,230,225,0.35)';g.fillText('섞이는 곳',P.x,P.y+P.r*1.3+10);
+  g.restore();
+}
+
+// ---------- 꿈 풍경 ----------
+function sceneCol(p,k,al){const th=THEMES[k],hue=p.s?mixHue(p.h,th.hue,0.55):th.hue;return `hsla(${hue},${Math.round(50+p.mood*20)}%,${Math.round(62+p.mood*14)}%,${al})`;}
+function drawScene(k,p,cx,cy,R,a,t,sp){
+  const c=al=>sceneCol(p,k,clamp(al,0,1)*a),s=p.seed;g.lineWidth=1.2;
+  switch(k){
+  case '물':for(let i=0;i<7;i++){const y=cy+(i-3)/3.5*R*0.8;g.strokeStyle=c(0.7-Math.abs(i-3)*0.08);g.beginPath();
+      for(let j=0;j<=24;j++){const x=-R+j/24*2*R,yy=y+Math.sin(x/R*5+t*1.2*sp+i)*R*0.05;j?g.lineTo(cx+x,yy):g.moveTo(cx+x,yy);}g.stroke();}break;
+  case '하늘':for(let i=0;i<8;i++){const x=cx-R+((rnd(s,i)*2*R+t*R*0.12*sp*(0.6+rnd(s,i+9)))%(2*R)),y=cy-R*0.6+rnd(s,i+3)*R*1.1,w=R*0.07*(0.6+rnd(s,i+5)),f=Math.sin(t*6*sp+i)*w*0.5;
+      g.strokeStyle=c(0.8);g.beginPath();g.moveTo(x-w,y-f);g.quadraticCurveTo(x-w*0.4,y-w*0.2,x,y);g.quadraticCurveTo(x+w*0.4,y-w*0.2,x+w,y-f);g.stroke();}break;
+  case '밤':for(let i=0;i<34;i++){const x=cx+(rnd(s,i)-.5)*2*R,y=cy+(rnd(s,i+50)-.5)*2*R;g.fillStyle=c(0.3+0.7*Math.abs(Math.sin(t*1.5*sp+i)));g.fillRect(x,y,1.6,1.6);}
+    {const mx=cx+R*0.3,my=cy-R*0.35,mr=R*0.17;g.fillStyle=c(0.75);g.beginPath();g.arc(mx,my,mr,Math.PI*0.5,Math.PI*1.5);g.arc(mx+mr*0.4,my,mr*0.9,-Math.PI/2,Math.PI/2,true);g.fill();}break;
+  case '숲':for(let i=0;i<7;i++){const x=cx+(i-3)/3.4*R*0.85,h=R*(0.5+rnd(s,i)*0.6),base=cy+R*0.85,sw=Math.sin(t*0.8*sp+i)*R*0.04;
+      g.strokeStyle=c(0.75);g.beginPath();g.moveTo(x,base);g.lineTo(x+sw,base-h);
+      for(let b=1;b<4;b++){const by=base-h*b/4.2,bl=R*0.12*(1-b/5),bx=x+sw*b/4;g.moveTo(bx,by);g.lineTo(bx-bl,by-bl*0.8);g.moveTo(bx,by);g.lineTo(bx+bl,by-bl*0.8);}
+      g.stroke();g.fillStyle=c(0.25);g.beginPath();g.arc(x+sw,base-h,R*0.06,0,6.283);g.fill();}break;
+  case '집':for(let i=0;i<3;i++){const w=R*(0.32+rnd(s,i)*0.12),x=cx+(i-1)*R*0.55-w/2,y=cy+R*0.05+rnd(s,i+4)*R*0.2,h=w*0.75;
+      g.strokeStyle=c(0.75);g.strokeRect(x,y,w,h);g.beginPath();g.moveTo(x-w*0.08,y);g.lineTo(x+w/2,y-w*0.45);g.lineTo(x+w*1.08,y);g.stroke();
+      g.fillStyle=c((0.4+0.6*Math.abs(Math.sin(t*0.7*sp+i*2)))*0.7);g.fillRect(x+w*0.3,y+h*0.3,w*0.22,h*0.25);}break;
+  case '도시':{let x=cx-R,i=0;const st=Math.max(5,R*0.06);
+    while(x<cx+R&&i<16){const w=R*(0.1+rnd(s,i)*0.12),h=R*(0.3+rnd(s,i+30)*0.9),y=cy+R*0.9-h;g.strokeStyle=c(0.6);g.strokeRect(x,y,w,h);g.fillStyle=c(0.7);
+      for(let wy=y+st;wy<cy+R*0.85;wy+=st)for(let wx=x+3;wx<x+w-3;wx+=st*0.8)if(Math.sin(wx*13+wy*7+Math.floor(t*0.5*sp+i))>0.45)g.fillRect(wx,wy,2,2);
+      x+=w+R*0.02;i++;}}break;
+  case '기억':{g.strokeStyle=c(0.65);g.beginPath();for(let j=0;j<=200;j++){const an=j*0.13+t*0.4*sp,r=j/200*R*0.85,x=cx+Math.cos(an)*r,y=cy+Math.sin(an)*r;j?g.lineTo(x,y):g.moveTo(x,y);}g.stroke();
+    const ha=t*0.5*sp;g.lineWidth=2;g.strokeStyle=c(0.85);g.beginPath();g.moveTo(cx,cy);g.lineTo(cx+Math.cos(ha)*R*0.35,cy+Math.sin(ha)*R*0.35);g.moveTo(cx,cy);g.lineTo(cx+Math.cos(ha/12)*R*0.22,cy+Math.sin(ha/12)*R*0.22);g.stroke();}break;
+  case '불안':for(let i=0;i<16;i++){const j=R*0.03*sp,x=cx+(rnd(s,i)-.5)*1.7*R+(Math.random()-.5)*j,y=cy+(rnd(s,i+40)-.5)*1.7*R+(Math.random()-.5)*j,z=R*0.1*(0.5+rnd(s,i+7)),a0=rnd(s,i+3)*6.28+t*0.3;
+      g.strokeStyle=c(0.7);g.beginPath();g.moveTo(x+Math.cos(a0)*z,y+Math.sin(a0)*z);g.lineTo(x+Math.cos(a0+2.4)*z*0.6,y+Math.sin(a0+2.4)*z*0.6);g.lineTo(x+Math.cos(a0+3.6)*z,y+Math.sin(a0+3.6)*z);g.closePath();g.stroke();}break;
+  case '사랑':{const pr=R*0.32*(1+0.1*Math.sin(t*2*sp)),gr=g.createRadialGradient(cx,cy,0,cx,cy,pr);gr.addColorStop(0,c(0.35));gr.addColorStop(1,c(0));g.fillStyle=gr;g.beginPath();g.arc(cx,cy,pr,0,6.283);g.fill();}
+    for(let i=0;i<12;i++){const ph=(t*0.15*sp+rnd(s,i))%1,x=cx+(rnd(s,i+11)-.5)*1.6*R+Math.sin(t+i)*R*0.05,y=cy+R*0.8-ph*R*1.6,r=R*0.05*(1+Math.sin(ph*Math.PI));
+      g.fillStyle=c(Math.sin(ph*Math.PI)*0.55);g.beginPath();g.ellipse(x,y,r,r*0.6,ph*3+i,0,6.283);g.fill();}break;
+  case '눈':{const bl=Math.abs(Math.sin(t*0.35*sp+s))>0.985?0.1:1,ew=R*0.7,eh=R*0.32*bl;g.strokeStyle=c(0.8);g.beginPath();g.moveTo(cx-ew,cy);g.quadraticCurveTo(cx,cy-eh*2,cx+ew,cy);g.quadraticCurveTo(cx,cy+eh*2,cx-ew,cy);g.stroke();
+    if(bl>0.5){const ix=cx+(p.g.cx-0.5)*ew*0.8,iy=cy+(p.g.cy-0.5)*eh*0.8;g.beginPath();g.arc(ix,iy,eh*0.8,0,6.283);g.stroke();g.fillStyle=c(0.7);g.beginPath();g.arc(ix,iy,eh*0.35,0,6.283);g.fill();}}break;
+  case '꿈':for(let i=0;i<14;i++){const ph=(t*0.08*sp+rnd(s,i))%1,x=cx+(rnd(s,i+60)-.5)*1.6*R+Math.sin(t*0.7+i)*R*0.08,y=cy+R*0.9-ph*R*1.8,r=R*0.04*(0.5+rnd(s,i+2));
+      g.strokeStyle=c(Math.sin(ph*Math.PI)*0.8);g.beginPath();g.arc(x,y,r,0,6.283);g.stroke();}break;
+  }
+}
+function drawDream(p,cx,cy,rad,a,t){
+  a*=(1-S.blinkT*0.85)*(1-S.silence*0.5);const top=topThemes(p,3),sp=1+p.g.vel*10+p.g.amt*1.5,ts=t/1000;
+  g.save();g.beginPath();g.arc(cx,cy,rad,0,6.283);g.clip();
+  const gr=g.createRadialGradient(cx,cy,rad*0.1,cx,cy,rad);gr.addColorStop(0,`hsla(${p.h},${p.s*0.5}%,${28+p.mood*8}%,${0.22*a})`);gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.fillRect(cx-rad,cy-rad,rad*2,rad*2);
+  g.globalCompositeOperation='lighter';
+  if(!top.length){for(let i=0;i<6;i++){const x=cx+Math.sin(ts*0.2+i*2)*rad*0.4,y=cy+Math.cos(ts*0.17+i)*rad*0.3,r=rad*0.35,fgr=g.createRadialGradient(x,y,0,x,y,r);
+      fgr.addColorStop(0,`hsla(${p.h},${p.s*0.4}%,70%,${0.05*a})`);fgr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=fgr;g.beginPath();g.arc(x,y,r,0,6.283);g.fill();}}
+  else{const tot=top.reduce((s,e)=>s+e[1],0);top.forEach(([k,v])=>drawScene(k,p,cx,cy,rad,a*(0.35+0.65*v/tot),ts,sp));}
+  g.restore();
+}
+
+// ---------- 감독: 카메라를 든 사람의 렌즈 ----------
+// 각 사람의 꿈(맥락 주제·정서)과 몸짓이 그 사람의 연출 방식이 된다.
+const LW=320,LH=240;
+function makeLensCv(){const c=document.createElement('canvas');c.width=LW;c.height=LH;return c;}
+const cams=[];const shots=[];
+const demoCv=document.createElement('canvas');demoCv.width=LW;demoCv.height=LH;const dg=demoCv.getContext('2d');
+const LENS={'물':'물결','하늘':'떠오름','밤':'밤눈','숲':'초록 결','집':'온기','도시':'격자','기억':'잔상','불안':'흔들림','사랑':'번짐','눈':'클로즈업','꿈':'거울 만화경'};
+function newCam(o){o.ring=[];for(let i=0;i<30;i++){const c=document.createElement('canvas');c.width=160;c.height=120;o.ring.push(c);}o.ri=0;o.filled=0;o.lastSnap=0;return o;}
+function drawDemoScene(t){
+  const gr=dg.createLinearGradient(0,0,0,LH);gr.addColorStop(0,'#3a3f4a');gr.addColorStop(1,'#15171c');dg.fillStyle=gr;dg.fillRect(0,0,LW,LH);
+  dg.fillStyle='#8a94a6';dg.fillRect(214,38,70,82);dg.fillStyle='#2a2e36';dg.fillRect(247,38,4,82);dg.fillRect(214,77,70,4);
+  const lg=dg.createRadialGradient(56,56,0,56,56,60);lg.addColorStop(0,'rgba(255,220,160,0.7)');lg.addColorStop(1,'rgba(255,220,160,0)');dg.fillStyle=lg;dg.fillRect(0,0,140,140);
+  dg.fillStyle='#22252c';dg.fillRect(0,182,LW,58);
+  const x=160+Math.sin(t*0.0009)*70,sw=Math.sin(t*0.0032)*26;
+  dg.strokeStyle='#5b6b8c';dg.lineWidth=9;dg.lineCap='round';dg.beginPath();dg.moveTo(x-14,180);dg.lineTo(x-20,225);dg.moveTo(x+14,180);dg.lineTo(x+20,225);dg.stroke();
+  dg.fillStyle='#6f7fa3';dg.beginPath();dg.ellipse(x,140,28,44,0,0,7);dg.fill();
+  dg.strokeStyle='#c9b39a';dg.lineWidth=7;dg.beginPath();dg.moveTo(x-22,118);dg.lineTo(x-50,118+sw);dg.moveTo(x+22,118);dg.lineTo(x+52,118-sw);dg.stroke();
+  dg.fillStyle='#d9c2a8';dg.beginPath();dg.arc(x,80,19,0,7);dg.fill();
+}
+function camSource(i){const c=cams[i];if(!c)return null;if(c.demo)return demoCv;return c.video&&c.video.readyState>=2?c.video:null;}
+function srcRect(src){const vw=src.videoWidth||src.width,vh=src.videoHeight||src.height,r=LW/LH;let sw=vw,sh=vw/r;if(sh>vh){sh=vh;sw=vh*r;}return {sx:(vw-sw)/2,sy:(vh-sh)/2,sw,sh};}
+function snapCams(t){cams.forEach((c,i)=>{if(t-c.lastSnap<100)return;const src=camSource(i);if(!src)return;c.lastSnap=t;const R=srcRect(src);
+  c.ring[c.ri].getContext('2d').drawImage(src,R.sx,R.sy,R.sw,R.sh,0,0,160,120);c.ri=(c.ri+1)%30;c.filled=Math.min(30,c.filled+1);});}
+function lensFilter(p,k){
+  const base={'밤':'grayscale(1) brightness(0.55) contrast(1.9) sepia(0.6) hue-rotate(180deg) saturate(1.6)','숲':'sepia(0.5) hue-rotate(60deg) saturate(1.4)',
+    '집':'sepia(0.8) saturate(1.3) brightness(1.05)','사랑':'sepia(0.4) hue-rotate(-20deg) saturate(1.6) brightness(1.1)','기억':'sepia(0.9) contrast(0.9)',
+    '불안':'contrast(1.5) saturate(0.6) hue-rotate(-30deg)','물':'sepia(0.4) hue-rotate(160deg) saturate(1.5)','하늘':'brightness(1.3) contrast(0.85) sepia(0.3) hue-rotate(150deg)',
+    '도시':'grayscale(0.7) contrast(1.4)','눈':'contrast(1.2) saturate(1.2)','꿈':'sepia(0.4) hue-rotate(250deg) saturate(1.5) brightness(1.1)'}[k]
+    ||`grayscale(1) sepia(0.6) hue-rotate(${Math.round(p.h-35)}deg) saturate(${p.s?1.4:0}) brightness(0.95)`;
+  return base+` brightness(${(1+p.mood*0.12).toFixed(2)})`;
+}
+function renderLens(p,t){
+  const ci=p.cam%Math.max(1,cams.length),src=camSource(ci);if(!src)return;
+  const L=p.lens.getContext('2d'),R=srcRect(src),top=topThemes(p,2),k=top[0]?top[0][0]:null,k2=top[1]?top[1][0]:null,has=x=>k===x||k2===x;
+  L.save();L.setTransform(1,0,0,1,0,0);L.globalCompositeOperation='source-over';L.globalAlpha=1;L.filter=lensFilter(p,k);
+  const sh=p.g.amt*8+(has('불안')?4:0);L.translate(LW+(Math.random()-.5)*sh,(Math.random()-.5)*sh);L.scale(-1,1);
+  if(k==='물'){for(let y=0;y<LH;y+=6){const dx=Math.sin(y*0.05+t*0.003)*10*(1+p.rate*0.2);L.drawImage(src,R.sx,R.sy+y/LH*R.sh,R.sw,6/LH*R.sh,dx,y,LW,6);}}
+  else if(k==='눈'){const z=1.9,w2=R.sw/z,h2=R.sh/z;p.zx+=((1-S.mcx)-p.zx)*0.08;p.zy+=(S.mcy-p.zy)*0.08;
+    L.drawImage(src,R.sx+clamp(p.zx*R.sw-w2/2,0,R.sw-w2),R.sy+clamp(p.zy*R.sh-h2/2,0,R.sh-h2),w2,h2,0,0,LW,LH);}
+  else if(k==='하늘'){const d=(t*0.02)%20;L.drawImage(src,R.sx,R.sy,R.sw,R.sh,-LW*0.05,-LH*0.05-d,LW*1.1,LH*1.1);}
+  else L.drawImage(src,R.sx,R.sy,R.sw,R.sh,0,0,LW,LH);
+  const cam=cams[ci];
+  if(has('기억')&&cam&&cam.filled>20){L.globalAlpha=0.42;L.drawImage(cam.ring[(cam.ri+30-20)%30],0,0,LW,LH);L.globalAlpha=1;}
+  L.restore();
+  L.save();L.filter='none';
+  if(k==='꿈'){L.globalAlpha=0.55;L.translate(LW,0);L.scale(-1,1);L.drawImage(p.lens,0,0,LW,LH);L.setTransform(1,0,0,1,0,0);L.globalAlpha=1;}
+  if(has('불안')){const n=2+Math.round(Math.random()*5);for(let i=0;i<n;i++){const y=Math.random()*LH,h=3+Math.random()*14,dx=(Math.random()-.5)*36;L.drawImage(p.lens,0,y,LW,h,dx,y,LW,h);}
+    if(Math.random()<0.08){L.globalCompositeOperation='lighter';L.globalAlpha=0.3;L.drawImage(p.lens,5,0);L.globalAlpha=1;L.globalCompositeOperation='source-over';}}
+  if(has('도시')){L.fillStyle='rgba(0,0,0,0.28)';for(let y=0;y<LH;y+=3)L.fillRect(0,y,LW,1);L.strokeStyle='rgba(255,255,255,0.08)';L.beginPath();for(let x=0;x<LW;x+=40){L.moveTo(x,0);L.lineTo(x,LH);}for(let y=0;y<LH;y+=40){L.moveTo(0,y);L.lineTo(LW,y);}L.stroke();}
+  if(has('숲')){L.globalCompositeOperation='lighter';for(let i=0;i<6;i++){const x=(rnd(p.seed,i)*LW+t*0.01*(i+1))%LW;L.fillStyle='rgba(120,200,120,0.06)';L.fillRect(x,0,3+i,LH);}L.globalCompositeOperation='source-over';}
+  if(has('밤')){L.fillStyle='rgba(220,230,255,0.9)';for(let i=0;i<14;i++)if(Math.sin(t*0.002+i*3)>0.3)L.fillRect(rnd(p.seed,i+70)*LW,rnd(p.seed,i+90)*LH*0.5,1.5,1.5);}
+  if(k==='눈'){L.fillStyle='rgba(0,0,0,0.85)';L.beginPath();L.rect(0,0,LW,LH);L.ellipse(LW/2,LH/2,LW*0.48,LH*0.44,0,0,6.283,true);L.fill('evenodd');}
+  const warm=has('집')||has('사랑'),vg2=L.createRadialGradient(LW/2,LH/2,LH*0.3,LW/2,LH/2,LH*0.8);
+  vg2.addColorStop(0,'rgba(0,0,0,0)');vg2.addColorStop(1,warm?'rgba(60,25,5,0.55)':has('밤')?'rgba(0,0,10,0.75)':'rgba(0,0,0,0.4)');L.fillStyle=vg2;L.fillRect(0,0,LW,LH);
+  L.restore();
+}
+function lensName(p){const top=topThemes(p,2);return top.length?top.map(e=>LENS[e[0]]).join(' + '):'아직 없음 (말하면 생깁니다)';}
+function cut(){const p=personas[S.active];if(!p||S.mode!=='director')return;
+  const c=document.createElement('canvas');c.width=160;c.height=120;c.getContext('2d').drawImage(p.lens,0,0,160,120);
+  shots.unshift({cv:c,who:p.name,h:p.h,s:p.s,l:p.l,cap:p.lastLine,title:p.dreamTitle});if(shots.length>12)shots.length=12;p.flash=1;note(p.name+' 감독 — 컷!',1800);}
+function panel(p,x,y,w,h,big,act){
+  g.save();g.drawImage(p.lens,x,y,w,h);
+  if(p.flash>0){g.fillStyle=`rgba(255,255,255,${p.flash*0.7})`;g.fillRect(x,y,w,h);p.flash=Math.max(0,p.flash-0.06);}
+  g.strokeStyle=`hsla(${p.h},${p.s}%,${p.l}%,${act?0.95:0.5})`;g.lineWidth=act?2:1;g.strokeRect(x+0.5,y+0.5,w-1,h-1);
+  g.textAlign='left';g.textBaseline='top';
+  if(big){g.fillStyle='rgba(0,0,0,0.55)';g.fillRect(x,y,w,30);g.font=`14px ${FONT}`;g.fillStyle=`hsla(${p.h},${Math.max(p.s,20)}%,${Math.min(90,p.l+15)}%,1)`;
+    g.fillText(`● REC  감독 ${p.name}  「${p.dreamTitle||'무제'}」`,x+12,y+8);g.textAlign='right';g.font=`12px ${FONT}`;g.fillStyle='rgba(232,230,225,0.7)';g.fillText('렌즈 · '+lensName(p),x+w-12,y+9);
+    if(p.lastLine){g.textAlign='center';g.textBaseline='bottom';g.font=`18px ${FONT}`;const tw=g.measureText(p.lastLine).width;g.fillStyle='rgba(0,0,0,0.5)';g.fillRect(x+w/2-tw/2-10,y+h-46,tw+20,30);g.fillStyle='#f2efe8';g.fillText(p.lastLine,x+w/2,y+h-22);}
+    if(p.dreamLine){g.textAlign='left';g.textBaseline='top';g.font=`12px ${FONT}`;g.fillStyle='rgba(232,230,225,0.6)';g.fillText(p.dreamLine,x+12,y+38);}}
+  else{g.fillStyle='rgba(0,0,0,0.55)';g.fillRect(x,y+h-20,w,20);g.font=`11px ${FONT}`;g.fillStyle=`hsla(${p.h},${Math.max(p.s,20)}%,${Math.min(90,p.l+15)}%,0.95)`;
+    g.fillText(`${p.name} 의 눈 · ${lensName(p)}`,x+6,y+h-16);}
+  g.restore();
+}
+function drawDirectorMode(){
+  const p=personas[S.active];if(!p)return;
+  const stripH=shots.length?84:0,mw=W*0.7-36,mh=H-110-stripH;let w=mw,h=w*LH/LW;if(h>mh){h=mh;w=h*LW/LH;}
+  const mx=18+(mw-w)/2,my=40;panel(p,mx,my,w,h,true,true);
+  const others=personas.filter((q,i)=>i!==S.active),cx=W*0.7,cw=W*0.3-18,avail=H-110;
+  let ph=Math.min(cw*LH/LW,(avail-(others.length-1)*10)/Math.max(1,others.length)),pw=ph*LW/LH;
+  g.font=`11px ${FONT}`;g.fillStyle='rgba(232,230,225,0.45)';g.textAlign='left';g.textBaseline='bottom';g.fillText('같은 순간, 다른 감독의 눈',cx,my-6);
+  others.forEach((q,i)=>panel(q,cx+(cw-pw)/2,my+i*(ph+10),pw,ph,false,false));
+  if(shots.length){const ty=my+h+14;g.font=`11px ${FONT}`;g.fillStyle='rgba(232,230,225,0.45)';g.textBaseline='top';g.fillText('컷',18,ty);
+    shots.forEach((s,i)=>{const x=40+i*94,tw=86,th=64;if(x+tw>W*0.7)return;g.drawImage(s.cv,x,ty,tw,th);g.strokeStyle=`hsla(${s.h},${s.s}%,${s.l}%,0.8)`;g.lineWidth=1.5;g.strokeRect(x,ty,tw,th);
+      g.fillStyle='rgba(232,230,225,0.6)';g.fillText(s.who,x,ty+th+2);});}
+}
+
+// ---------- 감각: 노트북 센서 + 추적 모델 ----------
+// 시각: MediaPipe 얼굴(표정 52종 blendshape)·손(21점)·몸(33점) / 청각: YAMNet 소리 분류 + 음높이(자기상관)
+// 그 밖: 카메라 밝기(빛 센서), 트랙패드·마우스 압력, 기울기(있으면), 주변광(있으면), 배터리
+const SENSE={on:false,status:'꺼짐',faces:[],hands:[],poses:[],expr:{smile:0,jaw:0,brow:0,blink:0,frown:0},audio:[],pitch:0,pitchHist:[],
+  ptr:{x:0,y:0,down:false,pressure:0,speed:0},tilt:null,battery:null,lux:null,lastVis:0,ripples:[],HC:null,PC:null};
+S.light=0;S.silence=0;S.silenceT=0;S.pulse=0;S.blinkT=0;
+const MP='https://cdn.jsdelivr.net/npm/@mediapipe/',MPV='1.2.3',MG='https://storage.googleapis.com/mediapipe-models/';
+const MODEL={face:MG+'face_landmarker/face_landmarker/float16/1/face_landmarker.task',hand:MG+'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+  pose:MG+'pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',audio:MG+'audio_classifier/yamnet/float32/1/yamnet.tflite'};
+const AUDIO_KO={'Speech':'말소리','Laughter':'웃음','Applause':'박수','Clapping':'손뼉','Music':'음악','Singing':'노래','Silence':'고요','Whistling':'휘파람','Footsteps':'발소리',
+  'Walk, footsteps':'발소리','Crying, sobbing':'울음','Breathing':'숨소리','Cough':'기침','Finger snapping':'손가락 튕기기','Knock':'노크','Typing':'타자','Conversation':'대화',
+  'Narration, monologue':'독백','Chuckle, chortle':'킥킥','Giggle':'키득','Sigh':'한숨','Shout':'외침','Screaming':'비명','Whispering':'속삭임','Inside, small room':'작은 방','Speech synthesizer':'합성 음성'};
+let faceLM=null,handLM=null,poseLM=null,audioCls=null;
+async function mkTask(Cls,fs,path,extra){for(const delegate of ['GPU','CPU']){try{return await Cls.createFromOptions(fs,{baseOptions:{modelAssetPath:path,delegate},runningMode:'VIDEO',...extra});}catch(_){}}return null;}
+async function initSenses(stream){
+  note('감각 모델을 불러오는 중… (얼굴·손·몸·소리)',8000);SENSE.status='불러오는 중';
+  try{const V=await import(MP+'tasks-vision@'+MPV+'/vision_bundle.mjs'),fs=await V.FilesetResolver.forVisionTasks(MP+'tasks-vision@'+MPV+'/wasm');
+    [faceLM,handLM,poseLM]=await Promise.all([mkTask(V.FaceLandmarker,fs,MODEL.face,{numFaces:4,outputFaceBlendshapes:true}),mkTask(V.HandLandmarker,fs,MODEL.hand,{numHands:6}),mkTask(V.PoseLandmarker,fs,MODEL.pose,{numPoses:4})]);
+    SENSE.HC=V.HandLandmarker.HAND_CONNECTIONS;SENSE.PC=V.PoseLandmarker.POSE_CONNECTIONS;}catch(e){console.warn('vision',e);}
+  try{const A=await import(MP+'tasks-audio@'+MPV+'/audio_bundle.mjs'),fa=await A.FilesetResolver.forAudioTasks(MP+'tasks-audio@'+MPV+'/wasm');
+    audioCls=await A.AudioClassifier.createFromOptions(fa,{baseOptions:{modelAssetPath:MODEL.audio},maxResults:4,scoreThreshold:0.1});startAudioTap(stream);}catch(e){console.warn('audio',e);}
+  SENSE.on=true;const ok=Object.entries({'얼굴':faceLM,'손':handLM,'몸':poseLM,'소리':audioCls}).filter(e=>e[1]).map(e=>e[0]);
+  SENSE.status=ok.length?ok.join('·')+' 추적 중':'모델 없음 (인터넷 연결 확인)';note('감각: '+SENSE.status,6000);
+}
+let tapBuf=null,tapPos=0,lastCls=0;
+function startAudioTap(stream){if(!actx)return;const src=actx.createMediaStreamSource(stream),sp=actx.createScriptProcessor(4096,1,1),mute=actx.createGain();
+  tapBuf=new Float32Array(Math.round(actx.sampleRate));mute.gain.value=0;
+  sp.onaudioprocess=e=>{const d=e.inputBuffer.getChannelData(0);for(let i=0;i<d.length;i++){tapBuf[tapPos]=d[i];tapPos=(tapPos+1)%tapBuf.length;}};
+  src.connect(sp);sp.connect(mute);mute.connect(actx.destination);}
+function classifyAudio(t){
+  if(!audioCls||!tapBuf||t-lastCls<1000)return;lastCls=t;const n=tapBuf.length,buf=new Float32Array(n);for(let i=0;i<n;i++)buf[i]=tapBuf[(tapPos+i)%n];
+  try{const res=audioCls.classify(buf,actx.sampleRate),r=res[res.length-1],c=r&&r.classifications&&r.classifications[0];
+    SENSE.audio=(c?c.categories:[]).map(x=>({name:x.categoryName,score:x.score}));reactAudio(SENSE.audio);}catch(e){}
+}
+function reactAudio(cats){
+  const has=n=>cats.some(c=>c.name.includes(n)&&c.score>0.25),p=personas[S.active],add=(k,v)=>{if(p)p.themes[k]=(p.themes[k]||0)+v;};
+  if(has('Laugh')||has('Giggle')||has('Chuckle')){personas.forEach(q=>emit(q.x,q.y,25,90,72,12,3));add('사랑',0.4);}
+  if(has('Applause')||has('Clapping')){fusions.forEach(f=>{f.life=Math.min(f.max,f.life+10);emit(f.x,f.y,f.ca[0],f.ca[1],f.ca[2],10,2.5);});lastFuse=0;}
+  if(has('Music')||has('Singing'))S.pulse=1;
+  S.silenceT=has('Silence')?1:0;
+  if(has('Crying')||has('Sigh'))add('불안',0.4);if(has('Whistl'))add('하늘',0.4);if(has('Footsteps')||has('Walk'))add('도시',0.2);if(has('Whisper'))add('밤',0.3);
+}
+let acfTick=0;
+function readPitch(t){
+  if(S.demo){SENSE.pitch=S.voice?170+60*Math.sin(t*0.0011):SENSE.pitch*0.98;return;}
+  if(!tbuf||!actx||!S.voice){SENSE.pitch*=0.98;return;}if(++acfTick%3)return;
+  const sr=actx.sampleRate,n=tbuf.length;let best=0,bl=0;
+  for(let lag=Math.floor(sr/500);lag<Math.min(n/2,Math.floor(sr/70));lag++){let s=0;for(let i=0;i<n-lag;i++)s+=tbuf[i]*tbuf[i+lag];if(s>best){best=s;bl=lag;}}
+  if(bl)SENSE.pitch+=(sr/bl-SENSE.pitch)*0.3;
+}
+const pitchN=()=>clamp(Math.log2(Math.max(1,SENSE.pitch)/80)/2.5,0,1);
+function blend(c){const m={};((c&&c.categories)||[]).forEach(x=>m[x.categoryName]=x.score);const v=k=>m[k]||0;
+  return {smile:(v('mouthSmileLeft')+v('mouthSmileRight'))/2,jaw:v('jawOpen'),brow:v('browInnerUp'),blink:(v('eyeBlinkLeft')+v('eyeBlinkRight'))/2,
+    frown:((v('mouthFrownLeft')+v('mouthFrownRight'))/2+(v('browDownLeft')+v('browDownRight'))/2)/2};}
+function ownerAt(nx){if(!S.zone)return personas[S.active];const n=perfCount();return personas[clamp(Math.floor(nx*n),0,n-1)];}
+function handPinch(p){if(S.mode==='director'){const i=personas.indexOf(p);if(i>=0&&i!==S.active)setActive(i);cut();}
+  else{lastFuse=0;const P=poolPos();emit(P.x,P.y,p.h,p.s,p.l,30,3);note(p.name+' — 손으로 섞기',1500);}}
+function applySenses(){
+  personas.forEach(p=>{p.armsUp*=0.97;p.handLift*=0.95;p.lean*=0.95;p._pinch=false;});
+  const E=SENSE.expr;let f0=null;
+  SENSE.faces.forEach(f=>{const nose=f.lm[1],l=f.lm[234],r=f.lm[454];if(!nose||!l||!r)return;const p=ownerAt(1-nose.x);if(!p)return;
+    const yaw=-((nose.x-(l.x+r.x)/2)/Math.max(0.01,r.x-l.x)),b=f.bs;p.yaw+=(yaw*2-p.yaw)*0.2;
+    p.mood+=((b.smile*1.3-b.frown*1.2)-p.mood)*0.03;p.energy=Math.max(p.energy,b.jaw*0.7);
+    const bl=b.blink>0.55;if(bl&&!p.blinkPrev)S.blinkT=1;p.blinkPrev=bl;
+    const br=b.brow>0.55;if(br&&!p.browPrev)emit(p.x,p.y,p.h,p.s,95,20,4);p.browPrev=br;if(!f0)f0=f;});
+  if(f0)for(const k in E)E[k]+=(f0.bs[k]-E[k])*0.3;else for(const k in E)E[k]*=0.95;
+  SENSE.hands.forEach(h=>{const tip=h.lm[8],th=h.lm[4],w=h.lm[0],p=ownerAt(1-tip.x);if(!p)return;
+    if(Math.hypot(tip.x-th.x,tip.y-th.y)<0.045)p._pinch=true;p.handLift=Math.max(p.handLift,1-w.y);});
+  personas.forEach(p=>{if(p._pinch&&!p.pinchPrev)handPinch(p);p.pinchPrev=p._pinch;});
+  SENSE.poses.forEach(lm=>{if(!lm[24])return;const p=ownerAt(1-lm[0].x);if(!p)return;const sh=(lm[11].y+lm[12].y)/2,up=(lm[15].y<sh?0.5:0)+(lm[16].y<sh?0.5:0);
+    p.armsUp+=(up-p.armsUp)*0.25;p.lean+=(-((lm[11].x+lm[12].x)/2-(lm[23].x+lm[24].x)/2)*3-p.lean)*0.1;});
+}
+const DEMO_AUDIO=[[['Speech',0.8],['Conversation',0.3]],[['Laughter',0.6],['Speech',0.4]],[['Music',0.5],['Singing',0.3]],[['Silence',0.7]],[['Applause',0.6],['Clapping',0.4]],[['Footsteps',0.4],['Speech',0.3]]];
+let demoA=0;
+function demoSense(t){
+  if(t-demoA>4500){demoA=t;SENSE.audio=pick(DEMO_AUDIO).map(([name,score])=>({name,score}));reactAudio(SENSE.audio);}
+  const E=SENSE.expr;E.smile=0.5+0.5*Math.sin(t*0.0007);E.jaw=S.voice?Math.min(1,S.level*6):0;E.brow=Math.max(0,Math.sin(t*0.0005));E.blink=Math.sin(t*0.004)>0.97?1:0;E.frown=Math.max(0,-Math.sin(t*0.0007))*0.6;
+  const p=personas[S.active];if(p){p.mood+=((E.smile*1.3-E.frown*1.2)-p.mood)*0.02;p.armsUp=Math.max(0,Math.sin(t*0.0012))*0.8;}
+  if(E.blink>0.5)S.blinkT=1;
+}
+function senseTick(t){
+  classifyAudio(t);readPitch(t);if(S.demo)demoSense(t);
+  S.silence+=(S.silenceT-S.silence)*0.02;S.pulse*=0.96;S.blinkT*=0.85;
+  SENSE.pitchHist.push(SENSE.pitch);if(SENSE.pitchHist.length>240)SENSE.pitchHist.shift();
+  if(!SENSE.on||!video||video.readyState<2||t-SENSE.lastVis<66)return;SENSE.lastVis=t;
+  try{if(faceLM){const r=faceLM.detectForVideo(video,t);SENSE.faces=(r.faceLandmarks||[]).map((lm,i)=>({lm,bs:blend(r.faceBlendshapes&&r.faceBlendshapes[i])}));}
+    if(handLM){const r=handLM.detectForVideo(video,t);SENSE.hands=(r.landmarks||[]).map(lm=>({lm}));}
+    if(poseLM){const r=poseLM.detectForVideo(video,t);SENSE.poses=r.landmarks||[];}}catch(e){}
+  applySenses();
+}
+// 그 밖의 센서
+cv.addEventListener('pointermove',e=>{const P=SENSE.ptr;P.speed=Math.hypot(e.clientX-P.x,e.clientY-P.y);P.x=e.clientX;P.y=e.clientY;P.pressure=e.pressure||0;
+  if(P.down&&S.running){const p=personas[S.active];if(p&&Math.random()<0.6)emit(P.x,P.y,p.h,p.s,p.l,2,1+P.pressure*3);}});
+cv.addEventListener('pointerdown',e=>{if(!S.running)return;SENSE.ptr.down=true;SENSE.ptr.pressure=e.pressure||0.5;SENSE.ripples.push({x:e.clientX,y:e.clientY,r:4,a:1});
+  personas.forEach(p=>{if(Math.hypot(p.x-e.clientX,p.y-e.clientY)<personaR(p)*1.3){p.energy=1;emit(p.x,p.y,p.h,p.s,p.l,30,4);}});
+  const P=poolPos();if(Math.hypot(P.x-e.clientX,P.y-e.clientY)<P.r*1.3)lastFuse=0;});
+addEventListener('pointerup',()=>{SENSE.ptr.down=false;SENSE.ptr.pressure=0;});
+addEventListener('deviceorientation',e=>{if(e.gamma!=null)SENSE.tilt={b:e.beta,g:e.gamma};});
+try{navigator.getBattery&&navigator.getBattery().then(b=>{const u=()=>{SENSE.battery={level:b.level,charging:b.charging};};u();b.addEventListener('levelchange',u);b.addEventListener('chargingchange',u);}).catch(()=>{});}catch(_){}
+try{if('AmbientLightSensor' in window){const als=new window.AmbientLightSensor();als.addEventListener('reading',()=>{SENSE.lux=als.illuminance;});als.start();}}catch(_){}
+function drawRipples(){g.save();g.globalCompositeOperation='lighter';
+  SENSE.ripples.forEach(r=>{r.r+=3;r.a-=0.02;g.strokeStyle=`rgba(232,230,225,${Math.max(0,r.a)*0.5})`;g.lineWidth=1.2;g.beginPath();g.arc(r.x,r.y,r.r,0,6.283);g.stroke();});
+  SENSE.ripples=SENSE.ripples.filter(r=>r.a>0);
+  if(S.pulse>0.05){const P=poolPos();g.strokeStyle=`rgba(232,230,225,${S.pulse*0.25})`;g.lineWidth=2;g.beginPath();g.arc(P.x,P.y,P.r*(1.4+(1-S.pulse)*2+S.level*3),0,6.283);g.stroke();}
+  g.restore();}
+function senseInk(){ // 몸과 손의 뼈대를 움직임 이미지에 남김
+  const MW=motionCv.width,MH=motionCv.height;mg.globalCompositeOperation='lighter';
+  if(SENSE.PC)SENSE.poses.forEach(lm=>{const p=ownerAt(1-lm[0].x);if(!p)return;mg.strokeStyle=`hsla(${p.h},${p.s}%,${Math.min(92,p.l+10)}%,0.22)`;mg.lineWidth=2;mg.beginPath();
+    SENSE.PC.forEach(c=>{const a=lm[c.start],b=lm[c.end];if(!a||!b||(a.visibility||1)<0.4||(b.visibility||1)<0.4)return;mg.moveTo((1-a.x)*MW,a.y*MH);mg.lineTo((1-b.x)*MW,b.y*MH);});mg.stroke();});
+  SENSE.hands.forEach(h=>{const tip=h.lm[8],p=ownerAt(1-tip.x);if(!p)return;const x=(1-tip.x)*MW,y=tip.y*MH,gr=mg.createRadialGradient(x,y,0,x,y,14);
+    gr.addColorStop(0,`hsla(${p.h},${p.s}%,90%,0.6)`);gr.addColorStop(1,'rgba(0,0,0,0)');mg.fillStyle=gr;mg.fillRect(x-14,y-14,28,28);});
+  mg.globalCompositeOperation='source-over';
+}
+function drawSenseMode(t){
+  const lw=W*0.6-24,lh=H-120;let w=lw,h=w*0.75;if(h>lh){h=lh;w=h/0.75;}const ox=18,oy=40,X=nx=>ox+(1-nx)*w,Y=ny=>oy+ny*h;
+  g.save();g.fillStyle='rgba(255,255,255,0.03)';g.fillRect(ox,oy,w,h);
+  if(video&&video.readyState>=2){g.globalAlpha=0.3;g.filter='grayscale(1) contrast(1.2)';g.translate(ox+w,oy);g.scale(-1,1);g.drawImage(video,0,0,w,h);g.setTransform(DPR,0,0,DPR,0,0);g.filter='none';g.globalAlpha=1;}
+  else if(S.demo){g.globalAlpha=0.35;g.drawImage(demoCv,ox,oy,w,h);g.globalAlpha=1;}
+  g.strokeStyle='rgba(255,255,255,0.15)';g.strokeRect(ox+0.5,oy+0.5,w-1,h-1);g.globalCompositeOperation='lighter';
+  SENSE.faces.forEach(f=>{const p=ownerAt(1-f.lm[1].x)||personas[0];g.fillStyle=`hsla(${p.h},${p.s}%,${p.l}%,0.7)`;for(let i=0;i<f.lm.length;i+=2)g.fillRect(X(f.lm[i].x),Y(f.lm[i].y),1.5,1.5);});
+  SENSE.hands.forEach(hd=>{const p=ownerAt(1-hd.lm[8].x)||personas[0];g.strokeStyle=`hsla(${p.h},${p.s}%,${Math.min(92,p.l+10)}%,0.9)`;g.lineWidth=2;g.beginPath();
+    (SENSE.HC||[]).forEach(c=>{const a=hd.lm[c.start],b=hd.lm[c.end];g.moveTo(X(a.x),Y(a.y));g.lineTo(X(b.x),Y(b.y));});g.stroke();
+    const tip=hd.lm[8],th=hd.lm[4],pin=Math.hypot(tip.x-th.x,tip.y-th.y)<0.045;g.fillStyle=pin?'#fff':`hsla(${p.h},${p.s}%,85%,0.9)`;g.beginPath();g.arc(X(tip.x),Y(tip.y),pin?9:5,0,6.283);g.fill();});
+  SENSE.poses.forEach(lm=>{const p=ownerAt(1-lm[0].x)||personas[0];g.strokeStyle=`hsla(${p.h},${p.s}%,${p.l}%,0.75)`;g.lineWidth=3;g.beginPath();
+    (SENSE.PC||[]).forEach(c=>{const a=lm[c.start],b=lm[c.end];if(!a||!b||(a.visibility||1)<0.4||(b.visibility||1)<0.4)return;g.moveTo(X(a.x),Y(a.y));g.lineTo(X(b.x),Y(b.y));});g.stroke();});
+  g.globalCompositeOperation='source-over';g.font=`12px ${FONT}`;g.textAlign='left';g.textBaseline='top';g.fillStyle='rgba(232,230,225,0.5)';
+  g.fillText(`보는 감각 · 얼굴 ${SENSE.faces.length} · 손 ${SENSE.hands.length} · 몸 ${SENSE.poses.length}`+(S.demo?' (데모: 시각 모델은 카메라로 시작할 때 켜집니다)':''),ox,oy+h+8);
+  // 오른쪽: 감각 계기판
+  const x0=W*0.6+14,bw=Math.min(240,W*0.4-150);let y=44;
+  const head=s=>{g.font=`12px ${FONT}`;g.fillStyle='rgba(232,230,225,0.45)';g.textBaseline='top';g.textAlign='left';g.fillText(s,x0,y);y+=20;};
+  const bar=(lab,v,hue)=>{g.font=`12px ${FONT}`;g.fillStyle='rgba(232,230,225,0.8)';g.textAlign='left';g.textBaseline='middle';g.fillText(lab,x0,y+6);
+    g.fillStyle='rgba(255,255,255,0.08)';g.fillRect(x0+92,y+3,bw,6);g.fillStyle=`hsla(${hue},70%,65%,0.9)`;g.fillRect(x0+92,y+3,bw*clamp(v,0,1),6);y+=19;};
+  const E=SENSE.expr;head('얼굴 표정');bar('웃음',E.smile,40);bar('입 벌림',E.jaw,15);bar('눈썹 올림',E.brow,200);bar('깜빡임',E.blink,260);bar('찡그림',E.frown,350);y+=8;
+  head('소리 (YAMNet)');if(!SENSE.audio.length){g.fillStyle='rgba(232,230,225,0.35)';g.fillText(audioCls||S.demo?'듣는 중…':'모델 없음',x0,y+6);y+=19;}
+  SENSE.audio.slice(0,4).forEach(c=>bar(AUDIO_KO[c.name]||c.name,c.score,170));y+=8;
+  head(`음높이 ${SENSE.pitch>60?Math.round(SENSE.pitch)+' Hz':'—'}`);
+  g.strokeStyle='rgba(232,230,225,0.6)';g.lineWidth=1.2;g.beginPath();SENSE.pitchHist.forEach((v,i)=>{const px=x0+i/240*(bw+92),py=y+40-clamp(Math.log2(Math.max(1,v)/80)/2.5,0,1)*40;i?g.lineTo(px,py):g.moveTo(px,py);});g.stroke();y+=52;
+  head('몸과 공간');bar('음량',Math.min(1,S.level*8),30);bar('말속도',S.sps/8,60);bar('움직임',S.motion*3,180);bar('밝기',S.light,50);
+  bar('터치 압력',SENSE.ptr.pressure,300);
+  const p=personas[S.active];if(p){bar('팔 들기',p.armsUp,120);bar('손 높이',p.handLift,140);}
+  g.font=`11.5px ${FONT}`;g.fillStyle='rgba(232,230,225,0.45)';g.textBaseline='top';
+  const extra=[SENSE.lux!=null?`주변광 ${Math.round(SENSE.lux)} lx`:'',SENSE.tilt?`기울기 ${Math.round(SENSE.tilt.g)}°`:'',SENSE.battery?`배터리 ${Math.round(SENSE.battery.level*100)}%${SENSE.battery.charging?' 충전 중':''}`:''].filter(Boolean).join(' · ');
+  if(extra){g.fillText(extra,x0,y+4);y+=18;}g.fillText('모델: '+(S.demo?'데모 (모의 값)':SENSE.status),x0,y+4);
+  g.restore();
+}
+
+// ---------- 갱신 ----------
+let titleTick=0;
+function updatePersonas(dt,t){
+  const a=selfArea(),P=poolPos();
+  personas.forEach((p,i)=>{
+    const act=i===S.active,G=p.g;
+    p.energy+=((act?Math.min(1,S.level*8):0)-p.energy)*(act?0.25:0.03);
+    p.rate+=((act?S.sps:p.rate*0.995)-p.rate)*(act?0.06:0.01);
+    if(act&&S.voice)p.spoken+=dt;
+    p.rot+=dt*(0.1+p.rate*0.6+G.vel*6);p.phase+=dt*(0.5+p.rate*1.2+G.amt*2);
+    p.mood*=Math.pow(0.995,dt);for(const k in p.themes)p.themes[k]*=Math.pow(0.996,dt);
+    const pull=act?0.3*Math.min(1,p.energy*2+0.3):0,wob=1+p.rate*0.5;
+    const tx=p.hx+(P.x-p.hx)*pull+Math.sin(t*0.0003+p.seed)*26*wob,ty=p.hy+(P.y-p.hy)*pull+Math.cos(t*0.00037+p.seed*1.3)*20*wob-(act&&SENSE.pitch>60?(pitchN()-0.5)*90:0);
+    p.vx+=p.lean*0.6;if(p.armsUp>0.4&&Math.random()<0.3)emit(p.x,p.y-personaR(p),p.h,p.s,p.l,2,2);
+    p.vx+=(tx-p.x)*0.004+G.dx*a.w*0.05;p.vy+=(ty-p.y)*0.004+G.dy*a.h*0.05;
+    if(act&&S.voice){p.vx+=(Math.random()-.5)*p.rate*0.5;p.vy+=(Math.random()-.5)*p.rate*0.5;if(Math.random()<p.energy)emit(p.x,p.y,p.h,p.s,p.l,1+Math.round(p.energy*3),1.5+p.rate*0.4);}
+    if(G.amt>0.15&&Math.random()<G.amt*0.5)emit(p.x,p.y,p.h,p.s,p.l,1,1+G.vel*30);
+    p.vx*=0.9;p.vy*=0.9;p.x+=p.vx;p.y+=p.vy;
+  });
+  if(t-titleTick>1000){titleTick=t;personas.forEach(updateDreamTitle);}
+}
+function updateWords(dt){
+  const P=poolPos(),now=performance.now();
+  personas.forEach((p,idx)=>{const R=personaR(p);
+    for(const w of p.words){if(w.delay>0){w.delay-=dt;w.x=p.x;w.y=p.y;continue;}w.age+=dt;
+      if(w.state==='orbit'){w.a+=dt*w.sp*(0.5+p.rate*0.2);w.d+=dt*(7+p.rate*3);const rr=R*1.3+22+w.d;w.x=p.x+Math.cos(w.a)*rr;w.y=p.y+Math.sin(w.a)*rr*0.8;
+        if(w.age>w.hold)w.state=w.fuse?'fly':'fade';}
+      else if(w.state==='fly'){w.x+=(P.x-w.x)*0.045;w.y+=(P.y-w.y)*0.045;
+        if(Math.hypot(P.x-w.x,P.y-w.y)<P.r*0.5){pool.push({txt:w.core,owner:idx,h:p.h,s:p.s,l:p.l,a:Math.atan2(w.y-P.y,w.x-P.x),r:P.r*0.5,themes:w.themes,born:now});w.dead=true;}}
+      else{w.fade-=dt;if(w.fade<=0)w.dead=true;}}
+    p.words=p.words.filter(w=>!w.dead);});
+  while(pool.length>28)pool.shift();
+}
+
+// ---------- 그리기 ----------
+function drawLinks(){
+  g.globalCompositeOperation='lighter';
+  for(const key in links){const [i,j]=key.split('-').map(Number),A=personas[i],B=personas[j];if(!A||!B)continue;
+    const st=links[key],mx=(A.x+B.x)/2,my=(A.y+B.y)/2,dx=B.x-A.x,dy=B.y-A.y;
+    g.strokeStyle=`hsla(${mixHue(A.h,B.h,.5)},40%,75%,${Math.min(0.3,0.05+st*0.02)})`;g.lineWidth=Math.min(5,0.6+st*0.3);
+    g.beginPath();g.moveTo(A.x,A.y);g.quadraticCurveTo(mx-dy*0.2,my+dx*0.2,B.x,B.y);g.stroke();}
+  // 꿈의 공명: 같은 주제를 품은 두 사람 사이의 점선
+  g.setLineDash([2,7]);
+  for(let i=0;i<personas.length;i++)for(let j=i+1;j<personas.length;j++){const A=personas[i],B=personas[j];let sh=0,bk=null,bv=0;
+    for(const k in A.themes)if(B.themes[k]){const v=Math.min(A.themes[k],B.themes[k]);sh+=v;if(v>bv){bv=v;bk=k;}}
+    if(sh>0.6&&bk){g.strokeStyle=`hsla(${THEMES[bk].hue},60%,72%,${Math.min(0.5,sh*0.12)})`;g.lineWidth=1.2;g.beginPath();g.moveTo(A.x,A.y);g.lineTo(B.x,B.y);g.stroke();}}
+  g.setLineDash([]);g.globalCompositeOperation='source-over';
+}
+function drawForm(p,act){
+  const G=p.g,R=personaR(p),amp=0.06+Math.min(0.35,p.rate*0.05)+p.energy*0.15;
+  const col=(a,dl=0)=>`hsla(${p.h},${p.s}%,${Math.min(96,p.l+dl)}%,${a})`;
+  const rings=1+Math.min(9,Math.floor(p.spoken/6)),k2=clamp(G.spread*2.5,0,1);
+  const sx=clamp(1+(0.5-G.vert)*k2,0.65,1.5),sy=clamp(1+(G.vert-0.5)*k2,0.65,1.5),spike=Math.min(0.3,G.jerk*0.35);
+  g.save();g.translate(p.x,p.y);g.rotate(clamp(p.yaw,-1,1)*0.5);g.scale(sx,sy);g.globalCompositeOperation='lighter';
+  for(let k=rings;k>=0;k--){const rr=R*(1+k*0.22),dir=(k%2?1:-1)*0.3;g.beginPath();
+    for(let j=0;j<=72;j++){const th=j/72*Math.PI*2;
+      const n=Math.sin(th*3+p.phase+k)*amp+Math.sin(th*5-p.phase*1.3+p.seed)*amp*0.6+Math.sin(th*8+p.phase*2.1)*amp*0.35*p.energy+Math.sin(th*13+p.phase*3)*spike;
+      const r=rr*(1+n),x=Math.cos(th+p.rot*dir)*r,y=Math.sin(th+p.rot*dir)*r;j?g.lineTo(x,y):g.moveTo(x,y);}
+    if(k===0){const gr=g.createRadialGradient(0,0,0,0,0,rr*1.25);gr.addColorStop(0,col(0.5+p.energy*0.45,22));gr.addColorStop(1,col(0));g.fillStyle=gr;g.fill();}
+    g.strokeStyle=col((k===0?0.75:0.35/(k*0.6+0.4))*(act?1:0.55));g.lineWidth=k===0?1.6:1;g.stroke();}
+  const sat=Math.min(14,Math.round(p.rate*1.6));
+  for(let i=0;i<sat;i++){const an=p.rot*3+i/sat*6.283,r=R*1.45+Math.sin(p.phase*2+i)*6;g.fillStyle=col(0.8,25);g.beginPath();g.arc(Math.cos(an)*r,Math.sin(an)*r,1.8,0,6.283);g.fill();}
+  g.restore();return R;
+}
+function drawWords(p){
+  g.textAlign='center';g.textBaseline='middle';
+  for(const w of p.words){if(w.delay>0)continue;
+    const al=w.state==='fade'?w.fade/2:w.state==='fly'?0.85:Math.min(1,w.age*2);
+    g.font=`${w.state==='fly'?Math.max(11,w.sz-3):w.sz}px ${FONT}`;g.fillStyle=`hsla(${p.h},${p.s}%,${Math.min(94,p.l+18)}%,${al*0.9})`;g.fillText(w.txt,w.x,w.y);}
+}
+function drawLabel(p,act,y,showDream){
+  g.textAlign='center';g.textBaseline='middle';
+  g.font=`${act?13:12}px ${FONT}`;g.fillStyle=act?'rgba(232,230,225,0.9)':'rgba(232,230,225,0.45)';g.fillText((act?'● ':'')+p.name,p.x,y);
+  if(showDream&&p.dreamTitle){g.font=`13px ${FONT}`;g.fillStyle=`hsla(${p.h},${Math.max(p.s,20)}%,${Math.min(90,p.l+15)}%,0.85)`;g.fillText(p.dreamTitle,p.x,y+18);
+    if(p.dreamLine){g.font=`11.5px ${FONT}`;g.fillStyle='rgba(232,230,225,0.5)';g.fillText(p.dreamLine,p.x,y+35);}}
+}
+function drawSelves(t,dreamy){
+  const a=selfArea();g.save();g.beginPath();g.rect(a.x,a.y,a.w,a.h);g.clip();
+  drawLinks();
+  personas.forEach(p=>drawDream(p,p.x,p.y,personaR(p)*2.3,0.35,t));
+  drawPool(t);drawFusions(t,false);
+  const order=personas.map((p,i)=>i).filter(i=>i!==S.active).concat(personas[S.active]?[S.active]:[]);
+  order.forEach(i=>{const p=personas[i],act=i===S.active,R=drawForm(p,act);drawWords(p);drawLabel(p,act,p.y+R*1.45+22,dreamy);
+    if(act&&interim){g.font='15px '+FONT;g.fillStyle=`hsla(${p.h},${p.s}%,${Math.min(92,p.l+20)}%,0.55)`;g.fillText(interim,p.x,p.y-R*1.45-26);}});
+  drawParts();g.restore();
+}
+function drawDreamMode(t){
+  const a=selfArea(),rad=Math.min(a.w,a.h)*0.15;
+  drawLinks();drawPool(t);
+  personas.forEach((p,i)=>{const act=i===S.active,rd=rad*clamp(0.85+p.g.spread*1.4+p.energy*0.25,0.8,1.35)*(p.audience?0.85:1);
+    drawDream(p,p.x,p.y,rd,1,t);
+    g.save();g.globalCompositeOperation='lighter';g.strokeStyle=`hsla(${p.h},${p.s}%,${p.l}%,${act?0.7:0.3})`;g.lineWidth=act?1.6:1;g.beginPath();
+    for(let j=0;j<=90;j++){const th=j/90*6.283,r=rd*(1+0.025*Math.sin(th*4+t*0.001+p.seed)+p.energy*0.04*Math.sin(th*9+t*0.004));const x=p.x+Math.cos(th)*r,y=p.y+Math.sin(th)*r;j?g.lineTo(x,y):g.moveTo(x,y);}
+    g.stroke();g.restore();
+    g.save();g.translate(p.x,p.y);g.scale(0.35,0.35);g.translate(-p.x,-p.y);drawForm(p,act);g.restore();
+    drawWords(p);drawLabel(p,act,p.y+rd+16,true);});
+  drawFusions(t,true);drawParts();
+  if(born.length){g.textAlign='left';g.textBaseline='top';g.font=`12px ${FONT}`;g.fillStyle='rgba(232,230,225,0.45)';g.fillText('새로 태어난 말',18,44);
+    born.forEach((f,i)=>{const y=64+i*20;g.font=`13px ${FONT}`;g.fillStyle=`hsla(${mixHue(f.ca[0],f.cb[0],.5)},${(f.ca[1]+f.cb[1])/2}%,85%,${0.9-i*0.1})`;g.fillText(f.txt,18,y);const tw=g.measureText(f.txt).width;
+      g.font=`11px ${FONT}`;g.fillStyle=`rgba(232,230,225,${0.45-i*0.05})`;g.fillText(f.poem+'  ·  '+f.src,18+tw+12,y+2);});}
+}
+function frameStart(){
+  if(S.feedback){fg.setTransform(1,0,0,1,0,0);fg.clearRect(0,0,fbCv.width,fbCv.height);fg.drawImage(cv,0,0);}
+  g.globalCompositeOperation='source-over';g.fillStyle=`rgba(7,7,10,${(S.feedback?0.3:0.33)*(0.75+S.light*0.5)})`;g.fillRect(0,0,W,H);
+  if(S.feedback){g.save();g.globalAlpha=0.55;g.translate(W/2,H/2);g.rotate(0.008+S.motion*0.03);const sc=0.965-S.level*0.2;g.scale(sc,sc);g.translate(-W/2,-H/2);g.drawImage(fbCv,0,0,W,H);g.restore();}
+}
+function render(t){
+  frameStart();const full={x:0,y:0,w:W,h:H};
+  if(S.mode==='all'){drawOther(t,selfArea(),0.18);drawSelves(t,true);drawMovePanel({x:W*0.66,y:0,w:W*0.34,h:H},true);}
+  else if(S.mode==='self')drawSelves(t,false);
+  else if(S.mode==='dream')drawDreamMode(t);
+  else if(S.mode==='director')drawDirectorMode();
+  else if(S.mode==='sense')drawSenseMode(t);
+  else if(S.mode==='move')drawMovePanel(full,false);
+  else{drawOther(t,full,1);const p=personas[S.active];if(p){g.font='13px '+FONT;g.textAlign='left';g.textBaseline='top';g.fillStyle='rgba(232,230,225,0.6)';
+    g.fillText(OTHER_NAMES[S.other]+' · '+p.name+(S.other!==1?' · 지연 '+S.delay+'초':''),18,40);}}
+}
+let fcount=0;
+function updateMeter(){if(++fcount%6)return;const p=personas[S.active];if(!p)return;
+  $('#meter').textContent=`${p.name}${p.dreamTitle?' · '+p.dreamTitle:''} · 음량 ${Math.round(Math.min(1,S.level*8)*100)} · ${S.sps.toFixed(1)}음절/초 · 몸짓 ${Math.round(p.g.amt*100)}% · 새 말 ${fusions.length}${LLM.key?' · Claude':''}${S.demo?' · 데모':''}`;}
+
+// ---------- 데모 ----------
+const DEMO_LINES=['어릴 때 바다에서 길을 잃은 꿈을 꿨어','밤마다 별을 세다가 잠들었지','엄마가 부르는 소리에 창문을 열었어','지하철 유리창에 비친 내 얼굴을 봤어','숲속 나무 사이로 새가 날아갔다','혼자 있는 방이 무서웠던 기억','카메라가 나를 찍을 때 나는 웃는다','언젠가 하늘을 나는 사람이 되고 싶어','따뜻한 손을 잡고 걸었던 길','거울 속의 나는 늘 반대로 서 있다','비가 오면 오래된 사진을 꺼내 본다','도시의 골목에서 친구를 기다렸어'];
+let demoSwitch=0,demoLine=0;
+function demoTick(t){
+  if(t-demoSwitch>6500){demoSwitch=t;const n=personas.length;let nx=Math.random()<0.15?n-1:Math.floor(Math.random()*perfCount());if(nx===S.active)nx=(nx+1)%n;setActive(nx);}
+  if(t-demoLine>3000&&S.voice){demoLine=t;addLine(pick(DEMO_LINES));}
+}
+
+let last=0;
+function loop(t){const dt=Math.min(0.05,(t-(last||t))/1000);last=t;
+  if(S.demo){demoTick(t);drawDemoScene(t);}
+  if(S.mode==='director'){snapCams(t);personas.forEach(p=>renderLens(p,t));}
+  readAudio(t);readVideo(t);senseTick(t);updateMotionLayer(t);updatePersonas(dt,t);updateWords(dt);fuseTick(t);updateFusions(dt,t);llmTick(t);
+  render(t);drawRipples();updateMeter();requestAnimationFrame(loop);}
+
+// ---------- 입력 상자 ----------
+const typer=$('#typer'),typeIn=$('#typeIn'),keybox=$('#keybox'),keyIn=$('#keyIn');
+function toggleBox(box,inp,on){box.style.display=on?'block':'none';if(on)inp.focus();else inp.blur();}
+typeIn.addEventListener('keydown',e=>{
+  if(e.key==='Enter'){const p=personas[S.active];if(p&&typeIn.value.trim()){p.rate=Math.max(p.rate,Math.min(8,typeIn.value.length/4));p.energy=Math.max(p.energy,0.5);}addLine(typeIn.value);typeIn.value='';}
+  else if(e.key==='Escape')toggleBox(typer,typeIn,false);e.stopPropagation();});
+keyIn.addEventListener('keydown',e=>{
+  if(e.key==='Enter'){LLM.key=keyIn.value.trim();keyIn.value='';toggleBox(keybox,keyIn,false);LLM.last=-1e9;LLM.lastN=-1;
+    note(LLM.key?'Claude 맥락 해석 켜짐 — 15초마다 대화를 읽고 꿈을 다시 해석합니다':'Claude 맥락 해석 꺼짐');}
+  else if(e.key==='Escape')toggleBox(keybox,keyIn,false);e.stopPropagation();});
+
+// ---------- 키보드 ----------
+addEventListener('keydown',e=>{
+  if(!S.running)return;const tg=e.target;if(tg&&(tg.isContentEditable||tg.tagName==='INPUT'))return;
+  const k=e.key.toLowerCase();
+  if(/^[1-6]$/.test(k)){const i=+k-1;if(i<perfCount())setActive(i);}
+  else if(k==='0'||k==='`')setActive(personas.length-1);
+  else if(k==='r')setMode('all');else if(k==='q')setMode('self');else if(k==='d')setMode('dream');else if(k==='w')setMode('move');else if(k==='e')setMode('other');
+  else if(k==='z')setZone(!S.zone);
+  else if(k==='v')setMode('director');else if(k==='a')setMode('sense');
+  else if(k===' '){e.preventDefault();cut();}
+  else if(k==='b'){const p=personas[S.active];if(p&&cams.length){p.cam=(p.cam+1)%cams.length;note(p.name+' 감독 → '+cams[p.cam].label);}}
+  else if(k==='x'){S.other=(S.other+1)%3;note('다른 나 · '+OTHER_NAMES[S.other]);}
+  else if(k==='['){S.delay=Math.max(0.5,+(S.delay-0.5).toFixed(1));note('지연 '+S.delay+'초');}
+  else if(k===']'){S.delay=Math.min(9.5,+(S.delay+0.5).toFixed(1));note('지연 '+S.delay+'초');}
+  else if(k==='f'){S.feedback=!S.feedback;note(S.feedback?'되먹임 켜짐 — 화면이 화면을 찍습니다':'되먹임 꺼짐');}
+  else if(k==='t'){e.preventDefault();toggleBox(typer,typeIn,typer.style.display!=='block');}
+  else if(k==='k'){e.preventDefault();toggleBox(keybox,keyIn,keybox.style.display!=='block');}
+  else if(k==='h')document.body.classList.toggle('hideui');
+  else if(k==='c'){mg.clearRect(0,0,motionCv.width,motionCv.height);g.fillStyle='#07070a';g.fillRect(0,0,W,H);personas.forEach(p=>{p.words=[];});pool.length=0;fusions.length=0;born.length=0;links={};note('지웠습니다 (꿈의 기억은 남아 있습니다)');}
+  else if(k==='s'){try{const a=document.createElement('a');a.download='na-na-'+Date.now()+'.png';a.href=cv.toDataURL('image/png');a.click();note('스냅샷 저장');}catch(_){note('이 환경에서는 저장할 수 없습니다');}}
+  else if(k==='g'){try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();}catch(_){}}
+});
+
+async function openExtraCams(stream){
+  try{const pid=stream.getVideoTracks()[0].getSettings().deviceId,devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+    for(const d of devs){if(d.deviceId===pid||cams.length>=6)continue;
+      try{const s2=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:d.deviceId},width:{ideal:640},height:{ideal:480}}});
+        const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=s2;await v.play();cams.push(newCam({video:v,label:d.label||('카메라 '+(cams.length+1))}));}catch(_){}}
+    personas.forEach((p,i)=>p.cam=i%cams.length);if(cams.length>1)note(`카메라 ${cams.length}대 — 감독마다 다른 카메라를 씁니다 (B로 바꾸기)`,6000);}catch(_){}
+}
+// ---------- 시작 ----------
+function begin(demo){S.demo=demo;cams.length=0;if(demo)cams.push(newCam({demo:true,label:'데모 카메라'}));S.running=true;$('#start').style.display='none';resize();initPersonas(4);requestAnimationFrame(loop);
+  note(demo?'데모 모드 — 가상의 몸과 목소리로 움직입니다':'1–6, 0 키로 지금 말하는 사람을 지정하세요',6000);}
+$('#go').addEventListener('click',async()=>{
+  try{const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480}},audio:true});
+    video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=stream;await video.play();
+    initAudio(stream);begin(false);cams.push(newCam({video,label:'카메라 1'}));initSpeech();openExtraCams(stream);initSenses(stream);}
+  catch(err){begin(true);note('카메라·마이크를 열지 못해 데모 모드로 시작했습니다 ('+(err&&err.name||'오류')+')',9000);}
+});
+$('#demo').addEventListener('click',()=>begin(true));
+resize();
+}
+</script>
+</body>
+</html>
